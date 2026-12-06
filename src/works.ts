@@ -120,7 +120,7 @@ export function rebuildWorks(db: DB): RebuildResult {
     if (!paper.has_text || works.get(target)?.kind !== "zotero") continue;
     holdings.push({
       work_key: target, form: "text", ref: `paper:${paper.zotero.key}`,
-      detail: { source: "papers", key: paper.zotero.key, library: paper.zotero.library, pdfs: paper.pdfs.map((p) => ({ attachment: p.attachment, pages: p.pages ?? null, page_labels: p.page_labels ?? null })) },
+      detail: { source: "papers", key: paper.zotero.key, library: paper.zotero.library, citekey: paper.citekey ?? null, pdfs: paper.pdfs.map((p) => ({ attachment: p.attachment, pages: p.pages ?? null, page_labels: p.page_labels ?? null })) },
     });
   }
 

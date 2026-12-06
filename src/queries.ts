@@ -60,8 +60,10 @@ function describe(db: DB, row: WorkRow, full = false) {
   const texts = rows.filter((h) => h.form === "text").map((h) => parse<Record<string, unknown>>(h.detail));
   const text = texts.filter((t) => t.source !== "papers") as { book_id: string; library: string; formats: string[] }[];
   // A Zotero item's PDFs, indexed by papers-mcp, whose tools take the item key or citekey.
-  const paper = texts.find((t) => t.source === "papers") as { key: string; pdfs: { attachment: string; pages: number | null }[] } | undefined;
-  const paperText = paper && { service: "papers-mcp", paper: row.citekey ?? paper.key, pdfs: paper.pdfs.length, pages: paper.pdfs.reduce((n, p) => n + (p.pages ?? 0), 0), tools: TOOLS.paper };
+  // Named as papers-mcp knows it (its citekey, else the stable item key), not by Zotero's citekey, which papers-mcp may not have caught up with.
+  const paper = texts.find((t) => t.source === "papers") as { key: string; citekey?: string | null; pdfs: { attachment: string; pages: number | null }[] } | undefined;
+  const pages = paper?.pdfs.every((p) => p.pages != null) ? paper.pdfs.reduce((n, p) => n + (p.pages as number), 0) : null;
+  const paperText = paper && { service: "papers-mcp", paper: paper.citekey ?? paper.key, pdfs: paper.pdfs.length, pages, tools: TOOLS.paper };
   if (text.length) {
     const [first, ...others] = text;
     holdings.text = { book_id: first.book_id, library: first.library, formats: first.formats, tools: TOOLS.text, ...(others.length ? { other_copies: others.map(({ book_id, library, formats }) => ({ book_id, library, formats })) } : {}), ...(paperText ? { also: paperText } : {}) };

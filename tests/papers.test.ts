@@ -41,12 +41,14 @@ describe("papers feed", () => {
     expect(parse({ version: 1, papers: [paper("AAAA0001")] })).toHaveLength(1);
     expect(() => parse({ version: 1, papers: [{ ...paper("AAAA0001"), zotero: "AAAA0001" }] })).toThrow(/papers\[0\]: zotero/);
     expect(() => parse({ version: 1, papers: [{ ...paper("AAAA0001"), pdfs: [{ pages: 3 }] }] })).toThrow(/pdfs/);
+    expect(() => parse({ version: 1, papers: [{ ...paper("AAAA0001"), pdfs: [] }] })).toThrow(/has_text with no pdfs/);
+    expect(parse({ version: 1, papers: [{ ...paper("AAAA0001"), has_text: false, pdfs: [] }] })).toHaveLength(1);
     expect(() => parse({ version: 1, books: [] })).toThrow(/papers/);
   });
 
   it("lists papers-mcp as the text holding of the item, with its tools", () => {
     item("AAAA0001", { citationKey: "iyengar2019affective" });
-    load([paper("AAAA0001", { pdfs: [{ attachment: "PDF00001", pages: 18, page_labels: "pdf" }, { attachment: "PDF00002", pages: 4 }] })]);
+    load([paper("AAAA0001", { citekey: "iyengar2019affective", pdfs: [{ attachment: "PDF00001", pages: 18, page_labels: "pdf" }, { attachment: "PDF00002", pages: 4 }] })]);
     const work = getWork(db, "iyengar2019affective") as unknown as { key: string; holdings: Record<string, unknown> };
     expect(work.key).toBe(`zotero:${LIB}/AAAA0001`);
     expect(work.holdings.text).toEqual({
@@ -54,6 +56,12 @@ describe("papers feed", () => {
       tools: ["search_papers", "read_paper", "get_paper_outline", "cite_passage", "render_page"],
     });
     expect(findWork(db, { has: ["text"] }).works.map((w) => w.key)).toEqual([`zotero:${LIB}/AAAA0001`]);
+  });
+
+  it("names the paper as papers-mcp knows it, and leaves the page total unknown if any PDF's is", () => {
+    item("DDDD0001", { citationKey: "renamed2021" });
+    load([paper("DDDD0001", { citekey: "old2021", pdfs: [{ attachment: "PDF00003", pages: 9 }, { attachment: "PDF00004", pages: null }] })]);
+    expect((getWork(db, "renamed2021") as unknown as { holdings: { text: Record<string, unknown> } }).holdings.text).toMatchObject({ paper: "old2021", pdfs: 2, pages: null });
   });
 
   it("names the paper by its item key when it has no citekey, and keeps a Calibre copy first", () => {
@@ -64,7 +72,7 @@ describe("papers feed", () => {
     expect((getWork(db, `zotero:${LIB}/BBBB0001`) as unknown as { holdings: { text: { paper: string } } }).holdings.text.paper).toBe("BBBB0001");
     const both = (getWork(db, "both2020") as unknown as { holdings: { text: Record<string, unknown> } }).holdings.text;
     expect(both.book_id).toBe("main:9");
-    expect(both.also).toMatchObject({ service: "papers-mcp", paper: "both2020" });
+    expect(both.also).toMatchObject({ service: "papers-mcp", paper: "CCCC0001" });
   });
 
   it("adds no work for a paper that isn't one, and reports it once the check is set up", () => {

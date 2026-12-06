@@ -133,7 +133,7 @@ export const FEEDS: Feed[] = [
   },
   {
     name: "papers", setting: "HOLDINGS_PAPERS_URL", path: "/api/holdings/papers",
-    parse: (body) => entries(body, "papers", paperFields),
+    parse: (body) => entries(body, "papers", (e) => paperFields(e) ?? (e.has_text === true && !(e.pdfs as unknown[]).length ? "has_text with no pdfs" : null)),
   },
 ];
 
