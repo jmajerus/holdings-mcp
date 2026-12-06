@@ -7,7 +7,7 @@ import { ToolError, findWork, getWork, holdingsStatus } from "./queries.js";
 export const VERSION = "0.1.0";
 
 const INSTRUCTIONS = `What do I have, and in what form? One row per work, whatever the medium: a Zotero item, a Calibre book with or without text, a paper book with quotes in the quote store.
-Find a work once with find_work (words in its title or creators, an author, any key, or what it has), then pass what its holdings name to the tools they list: holdings.text.book_id to search_corpus, read_book, get_book_outline, or cite_passage; the work's key to search_quotes (as work) for its quotes and notes.
+Find a work once with find_work (words in its title or creators, an author, any key, or what it has), then pass what its holdings name to the tools they list: holdings.text.book_id to search_corpus, read_book, get_book_outline, or cite_passage; holdings.text.paper (a Zotero paper's PDFs, in papers-mcp) to search_papers, read_paper, get_paper_outline, or that server's cite_passage; the work's key to search_quotes (as work) for its quotes and notes.
 A work's key is zotero:<library>/<item key> for a Zotero item; a Calibre book not yet filed has calibre:<uuid>, and a quoted work quote-mcp can't match to one item has quote:<id>. Every tool here takes any key a work has: its key, citekey (with or without @), Zotero item key, Calibre book id (main:42), or ISBN. Keys a work had before it was filed keep resolving.
 A work with no text holding has no text to search: don't call search_corpus for it. cannot_cite says what stands in the way of citing a work (not_in_zotero, no_citekey, ambiguous_edition); get_work lists an ambiguous work's candidate items.
 This server is read-only. Filing a work in Zotero is done with the Zotero tools; quotes are saved and cited with quote-mcp's tools.`;
@@ -38,7 +38,7 @@ export function createServer(db: DB): McpServer {
       query: z.string().optional().describe("Words or \"quoted phrases\" in the title or creators; a trailing * matches a prefix"),
       author: z.string().optional().describe("Words in a creator's name"),
       key: z.string().optional().describe("Any key: zotero:<library>/<item key>, a citekey, a Zotero item key, a Calibre book id (main:42), calibre:<uuid>, quote:<id>, or an ISBN"),
-      has: z.array(z.enum(["text", "file", "quotes", "notes"])).optional().describe("Only works that have all of these: text (a Calibre book with text), file, quotes, notes"),
+      has: z.array(z.enum(["text", "file", "quotes", "notes"])).optional().describe("Only works that have all of these: text (a Calibre book with text, or a paper papers-mcp has indexed), file, quotes, notes"),
       item_type: z.string().optional().describe('A Zotero item type, e.g. "book" or "journalArticle"'),
       limit: z.number().int().min(1).max(100).optional().describe("Default 20"),
       offset: z.number().int().min(0).optional(),

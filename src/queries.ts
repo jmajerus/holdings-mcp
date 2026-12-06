@@ -24,6 +24,7 @@ export function ftsQuery(text: string): string {
 /** The tools that act on each kind of holding, on the other services in the portal. */
 const TOOLS = {
   text: ["search_corpus", "read_book", "get_book_outline", "cite_passage"],
+  paper: ["search_papers", "read_paper", "get_paper_outline", "cite_passage", "render_page"],
   calibreFile: ["render_page"],
   quotes: ["search_quotes", "cite_quote"],
 } as const;
@@ -56,11 +57,17 @@ function describe(db: DB, row: WorkRow, full = false) {
 
   const rows = db.prepare("SELECT form, ref, detail FROM holdings WHERE work_key = ? ORDER BY form, ref").all(row.key) as HoldingRow[];
   const holdings: Record<string, unknown> = {};
-  const text = rows.filter((h) => h.form === "text").map((h) => parse<{ book_id: string; library: string; formats: string[] }>(h.detail));
+  const texts = rows.filter((h) => h.form === "text").map((h) => parse<Record<string, unknown>>(h.detail));
+  const text = texts.filter((t) => t.source !== "papers") as { book_id: string; library: string; formats: string[] }[];
+  // A Zotero item's PDFs, indexed by papers-mcp, whose tools take the item key or citekey.
+  // Named as papers-mcp knows it (its citekey, else the stable item key), not by Zotero's citekey, which papers-mcp may not have caught up with.
+  const paper = texts.find((t) => t.source === "papers") as { key: string; citekey?: string | null; pdfs: { attachment: string; pages: number | null }[] } | undefined;
+  const pages = paper?.pdfs.every((p) => p.pages != null) ? paper.pdfs.reduce((n, p) => n + (p.pages as number), 0) : null;
+  const paperText = paper && { service: "papers-mcp", paper: paper.citekey ?? paper.key, pdfs: paper.pdfs.length, pages, tools: TOOLS.paper };
   if (text.length) {
     const [first, ...others] = text;
-    holdings.text = { book_id: first.book_id, library: first.library, formats: first.formats, tools: TOOLS.text, ...(others.length ? { other_copies: others.map(({ book_id, library, formats }) => ({ book_id, library, formats })) } : {}) };
-  }
+    holdings.text = { book_id: first.book_id, library: first.library, formats: first.formats, tools: TOOLS.text, ...(others.length ? { other_copies: others.map(({ book_id, library, formats }) => ({ book_id, library, formats })) } : {}), ...(paperText ? { also: paperText } : {}) };
+  } else if (paperText) holdings.text = paperText;
   const files = rows.filter((h) => h.form === "file").map((h) => parse<Record<string, unknown>>(h.detail));
   const calibreFiles = files.filter((f) => f.source === "calibre").map(({ book_id, library, formats }) => ({ book_id, library, formats, tools: TOOLS.calibreFile }));
   const zoteroFiles = files.filter((f) => f.source === "zotero").map(({ key, title, content_type, filename }) => ({ attachment: key, title, content_type, filename }));

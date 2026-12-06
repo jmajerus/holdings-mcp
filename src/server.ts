@@ -143,10 +143,12 @@ function sendChecks(db: DB, req: http.IncomingMessage, res: http.ServerResponse,
 function sendBibliography(db: DB, req: http.IncomingMessage, res: http.ServerResponse, url: URL): void {
   const json = { "content-type": "application/json", "cache-control": "no-store" };
   if (req.method !== "GET") return void res.writeHead(405, { ...json, allow: "GET" }).end(JSON.stringify({ error: "GET a bibliography." }));
-  const citekeys = url.searchParams.getAll("citekeys").flatMap((v) => v.split(",")).map((k) => k.trim()).filter(Boolean);
-  if (!citekeys.length) return void res.writeHead(400, json).end(JSON.stringify({ error: "Name the works to describe: citekeys=<citekey>[,<citekey>…]." }));
-  if (citekeys.length > MAX_CITEKEYS) return void res.writeHead(400, json).end(JSON.stringify({ error: `At most ${MAX_CITEKEYS} citekeys to a request, not ${citekeys.length}.` }));
-  res.writeHead(200, json).end(JSON.stringify(bibliography(db, citekeys)));
+  const list = (name: string) => url.searchParams.getAll(name).flatMap((v) => v.split(",")).map((k) => k.trim()).filter(Boolean);
+  const citekeys = list("citekeys");
+  const keys = list("keys");
+  if (!citekeys.length && !keys.length) return void res.writeHead(400, json).end(JSON.stringify({ error: "Name the works to describe: citekeys=<citekey>[,<citekey>…], or keys=zotero:<library>/<item key>[,…]." }));
+  if (citekeys.length + keys.length > MAX_CITEKEYS) return void res.writeHead(400, json).end(JSON.stringify({ error: `At most ${MAX_CITEKEYS} citekeys and keys to a request, not ${citekeys.length + keys.length}.` }));
+  res.writeHead(200, json).end(JSON.stringify(bibliography(db, citekeys, keys)));
 }
 
 export async function serveStdio(db: DB): Promise<void> {

@@ -136,6 +136,7 @@ export function present(value: unknown): string {
 const number = (value: number) => value.toLocaleString("en-US");
 const CHECK_LABELS: Record<string, string> = {
   "items-exist": "Referenced Zotero items exist",
+  "papers-are-works": "Indexed papers are Zotero works",
   "one-quote-work-per-item": "Quote works have unique Zotero matches",
   "one-work-per-exact-key": "Work keys are unambiguous",
   "filed-but-unmatched": "Filed books match the corpus",

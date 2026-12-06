@@ -1,7 +1,8 @@
 import { type DB, now } from "./db.js";
 
 /**
- * The snapshot feeds holdings-mcp joins (PLAN.md, Feeds): corpus-mcp's books and quote-mcp's quote counts.
+ * The snapshot feeds holdings-mcp joins (PLAN.md, Feeds): corpus-mcp's books, quote-mcp's quote counts, and
+ * papers-mcp's indexed papers.
  * Each is polled with its last ETag; a 304 costs nothing. A snapshot that doesn't parse is an error and
  * the last good one is kept, so a bad deploy upstream never empties the works.
  */
@@ -48,8 +49,19 @@ export interface CountEntry {
   verified: number;
 }
 
+/** papers-mcp's GET /api/holdings/papers: Zotero items with at least one fully indexed PDF. */
+export interface PaperEntry {
+  zotero: { library: string; key: string };
+  citekey?: string | null;
+  title?: string;
+  year?: number | string | null;
+  has_text: boolean;
+  /** Each indexed PDF: its attachment key, its pages, and where its page labels come from. */
+  pdfs: { attachment: string; pages?: number | null; page_labels?: string | null }[];
+}
+
 export interface Feed {
-  name: "books" | "counts";
+  name: "books" | "counts" | "papers";
   /** The setting that holds its URL. */
   setting: string;
   path: string;
@@ -102,6 +114,14 @@ const countFields = check(
     title: text, authors: texts, year, calibre_uuid: nullable(nonEmpty) },
 );
 
+const pdf: Rule = [(v) => isObject(v) && typeof v.attachment === "string" && v.attachment.length > 0
+  && (v.pages === undefined || v.pages === null || (Number.isInteger(v.pages) && (v.pages as number) >= 0)), "{ attachment, pages }"];
+const paperFields = check(
+  { zotero: [(v) => isObject(v) && typeof v.library === "string" && typeof v.key === "string", "{ library, key }"], has_text: flag,
+    pdfs: [(v) => Array.isArray(v) && v.every((p) => pdf[0](p)), "a list of { attachment, pages }"] },
+  { citekey: nullable(nonEmpty), title: text, year },
+);
+
 export const FEEDS: Feed[] = [
   {
     name: "books", setting: "HOLDINGS_BOOKS_URL", path: "/api/holdings/books",
@@ -110,6 +130,10 @@ export const FEEDS: Feed[] = [
   {
     name: "counts", setting: "HOLDINGS_COUNTS_URL", path: "/api/holdings/counts",
     parse: (body) => entries(body, "works", (e) => countFields(e) ?? (!e.zotero && e.work_id === undefined ? "neither zotero nor work_id" : null)),
+  },
+  {
+    name: "papers", setting: "HOLDINGS_PAPERS_URL", path: "/api/holdings/papers",
+    parse: (body) => entries(body, "papers", (e) => paperFields(e) ?? (e.has_text === true && !(e.pdfs as unknown[]).length ? "has_text with no pdfs" : null)),
   },
 ];
 
