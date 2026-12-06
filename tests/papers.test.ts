@@ -3,6 +3,7 @@ import { bibliography } from "../src/bibliography.js";
 import { checkResults, runChecks } from "../src/checks.js";
 import { type DB, now, openDb } from "../src/db.js";
 import { FEEDS } from "../src/feeds.js";
+import { homePage } from "../src/home.js";
 import { findWork, getWork } from "../src/queries.js";
 import { rebuildWorks } from "../src/works.js";
 
@@ -56,6 +57,19 @@ describe("papers feed", () => {
       tools: ["search_papers", "read_paper", "get_paper_outline", "cite_passage", "render_page"],
     });
     expect(findWork(db, { has: ["text"] }).works.map((w) => w.key)).toEqual([`zotero:${LIB}/AAAA0001`]);
+  });
+
+  it("links a paper to its papers-mcp page on the LAN and its catalogue entry from outside", async () => {
+    item("EEEE0001", { citationKey: "linked2022" });
+    load([paper("EEEE0001")]);
+    const lan = await homePage(db, { HOLDINGS_LINKS: "papers-mcp=http://papers.lan:8000" }, new URLSearchParams({ key: "linked2022" }), true);
+    expect(lan).toContain('href="http://papers.lan:8000/admin/papers/EEEE0001"');
+    expect(lan).toContain('aria-label="Open Papers record"');
+    const remote = await homePage(db, { HOLDINGS_PAPERS_SITE_URL: "https://papers.example.org/" }, new URLSearchParams({ key: "linked2022" }), false);
+    expect(remote).toContain('href="https://papers.example.org/papers/EEEE0001"');
+    expect(remote).toContain("Open its catalogue entry");
+    const none = await homePage(db, {}, new URLSearchParams({ key: "linked2022" }), false);
+    expect(none).not.toContain("Open Papers record");
   });
 
   it("names the paper as papers-mcp knows it, and leaves the page total unknown if any PDF's is", () => {

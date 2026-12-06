@@ -25,6 +25,7 @@ const SERVICES: Entry[] = [
   { name: "corpus-mcp", about: "Calibre book text, reading, and verifying passages", base: "http://corpus-mcp.localdomain:8000", probe: "/health", feed: "books",
     links: [["Admin", "/admin"], ["Zotero matching", "/admin/zotero"]] },
   { name: "quote-mcp", about: "Quotes and margin notes", base: "http://quote-mcp.localdomain:8000", probe: "/health", feed: "counts", links: [["Admin", "/admin"]] },
+  { name: "papers-mcp", about: "Zotero papers' PDFs: searching, reading, and citing", base: "http://papers-mcp.localdomain:8000", probe: "/health", feed: "papers", links: [["Admin", "/admin"], ["Papers", "/admin/papers"]] },
   { name: "terminology-mcp", about: "Schemes, terms, and concept sets", base: "http://terminology-mcp.localdomain:8000", probe: "/health", links: [["Editor", "/"], ["Concept sets", "/sets"]] },
   { name: "iasp-mcp", about: "IASP authoring vocabulary, validating, and rendering", base: "http://iasp-mcp.localdomain:8000", probe: "/health", links: [["Home", "/"], ["Admin", "/admin"]] },
   { name: "zotero-mcp", about: "Managing the Zotero library, and the one path that writes to it. It has no web pages", base: "http://zotero-mcp.localdomain:8000", probe: "/mcp", links: [] },
@@ -145,10 +146,13 @@ const CHECK_LABELS: Record<string, string> = {
 };
 const RESULT_LABELS: Record<string, string> = { ok: "Passed", drift: "Drift", fail: "Failed", skipped: "Not checked" };
 
-function locationGlyph(location: "Calibre" | "Zotero" | "Quotes"): string {
+type Location = "Calibre" | "Zotero" | "Papers" | "Quotes";
+
+function locationGlyph(location: Location): string {
   const drawing = location === "Calibre"
     ? '<path d="M3 7h4v13H3zM10 3h4v17h-4zM16 6l4-1 3 14-4 1z"/>'
     : location === "Zotero" ? '<path d="M5 5h14L5 19h14"/>'
+    : location === "Papers" ? '<path d="M6 2h8l4 4v16H6zM14 2v4h4M9 11h6M9 15h6M9 19h4"/>'
     : '<path d="M4 6h6v8H4zM10 14l-3 4M14 6h6v8h-6zM20 14l-3 4"/>';
   return `<span class="location-icon ${location.toLowerCase()}" role="img" aria-label="In ${location}" title="In ${location}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${drawing}</svg></span>`;
 }
@@ -175,7 +179,7 @@ function noteText(html: string): string {
 }
 
 /** Links and finding instructions use current copies, never former keys or guessed matches. */
-function workLocations(db: DB, work: ReturnType<typeof findWork>["works"][number], corpus: string | null, quotesBase: string | null, lan: boolean, open = false) {
+function workLocations(db: DB, work: ReturnType<typeof findWork>["works"][number], corpus: string | null, papersBase: string | null, quotesBase: string | null, lan: boolean, open = false) {
   const copies = (db.prepare("SELECT detail FROM holdings WHERE work_key = ? AND form IN ('text', 'file') ORDER BY ref").all(work.key) as { detail: string }[])
     .map((row) => JSON.parse(row.detail) as { source?: string; book_id?: string; library?: string; formats?: string[] })
     .filter((copy) => copy.source === "calibre" && typeof copy.book_id === "string");
@@ -186,16 +190,20 @@ function workLocations(db: DB, work: ReturnType<typeof findWork>["works"][number
   const web = webBase && zotero ? `${webBase}/items/${zotero[3]}` : null;
   const app = zotero ? `zotero://select/${zotero[1] === "groups" ? `groups/${zotero[2]}` : "library"}/items/${zotero[3]}` : null;
   const bookLink = (id: string) => corpus ? `${corpus}/${pathSegment(id)}` : null;
+  // A paper papers-mcp has indexed: its admin page (with the reader) on the LAN, its catalogue entry from outside.
+  const paper = (db.prepare("SELECT detail FROM holdings WHERE work_key = ? AND form = 'text' AND ref LIKE 'paper:%'").get(work.key) as { detail: string } | undefined);
+  const paperKey = paper ? (JSON.parse(paper.detail) as { key?: string }).key : undefined;
+  const paperLink = papersBase && paperKey ? `${papersBase}/${pathSegment(paperKey)}` : null;
   const quoteIds = [...new Set((db.prepare("SELECT detail FROM holdings WHERE work_key = ? AND form = 'quotes'").all(work.key) as { detail: string }[])
     .map((row) => (JSON.parse(row.detail) as { work_id?: number }).work_id)
     .filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id) && id > 0))];
   const quoteLinks = quotesBase ? quoteIds.map((id) => `<a href="${esc(quotesBase)}/works/${id}">Read quotes${quoteIds.length > 1 ? ` (record ${id})` : ""}</a>`) : [];
-  const linkedGlyph = (location: "Calibre" | "Zotero" | "Quotes", href: string | null) => href
+  const linkedGlyph = (location: Location, href: string | null) => href
     ? `<a class="location-link" href="${esc(href)}" aria-label="Open ${location} record" title="Open ${location} record">${locationGlyph(location)}</a>`
     : locationGlyph(location);
   const firstBook = copies.length ? bookLink(copies[0].book_id!) : null;
   const firstQuotes = quotesBase && quoteIds.length ? `${quotesBase}/works/${quoteIds[0]}` : null;
-  const glyphs = `${copies.length ? linkedGlyph("Calibre", firstBook) : ""}${zotero ? linkedGlyph("Zotero", web ?? app) : ""}${firstQuotes ? linkedGlyph("Quotes", firstQuotes) : ""}`;
+  const glyphs = `${copies.length ? linkedGlyph("Calibre", firstBook) : ""}${zotero ? linkedGlyph("Zotero", web ?? app) : ""}${paperLink ? linkedGlyph("Papers", paperLink) : ""}${firstQuotes ? linkedGlyph("Quotes", firstQuotes) : ""}`;
   // A citekey names its Zotero record first; works outside Zotero fall back to their actual holding.
   const primaryHref = web ?? app ?? firstBook ?? firstQuotes;
   const primaryLabel = zotero ? "Zotero" : firstBook ? "Calibre" : "Quotes";
@@ -206,6 +214,7 @@ function workLocations(db: DB, work: ReturnType<typeof findWork>["works"][number
       const numericId = /:(\d+)$/.exec(id)?.[1];
       return `<p><strong>Calibre:</strong> library <strong>${esc(copy.library || id.split(":")[0])}</strong>, book <code>${esc(id)}</code>${copy.formats?.length ? ` · ${esc(copy.formats.join(", ").toUpperCase())}` : ""}.<br>${corpus ? `<a href="${esc(bookLink(id))}">Open this copy’s details</a><br>` : ""}${numericId ? `In Calibre, switch to this library and search <code>id:${esc(numericId)}</code>.` : `Search this library for <strong>${esc(work.title)}</strong>.`}</p>`;
     }).join("")}
+    ${paperLink ? `<p><strong>Papers:</strong> ${lan ? `<a href="${esc(paperLink)}">Open this paper in papers-mcp</a> (its PDFs and reader)` : `<a href="${esc(paperLink)}">Open its catalogue entry</a>`}.</p>` : ""}
     ${notes.length ? `<div class="zotero-notes"><strong>Zotero notes (${notes.length})</strong>${lan ? notes.map((note) => `<div class="note-text">${esc(note.text || "Empty note")}</div>`).join("") : '<p>Open the Zotero record to read its notes.</p>'}</div>` : ""}
     ${zotero && !Object.keys(work.holdings).length && !notes.length ? '<p>This is a bibliographic record only: no searchable text, files, quotes, or notes are recorded here.</p>' : ""}
     ${!copies.length && !zotero ? `<p>This is a quote-store record without a confirmed Zotero or Calibre match. ${firstQuotes ? "The quotes glyph opens its quote-store record." : "Search the quote store for this title or citekey."}</p><p>Record: <code>${esc(work.key)}</code></p>` : ""}
@@ -243,6 +252,8 @@ function library(db: DB, params: URLSearchParams, env: NodeJS.ProcessEnv, lan: b
   const { links } = readLinks(env.HOLDINGS_LINKS);
   const corpus = lan ? `${withAddress(db, SERVICES[0], links).base}/admin/books`
     : catalogBase(env.HOLDINGS_CATALOG_URL) ? `${catalogBase(env.HOLDINGS_CATALOG_URL)}/books` : null;
+  const papers = lan ? `${withAddress(db, SERVICES.find((e) => e.name === "papers-mcp")!, links).base}/admin/papers`
+    : catalogBase(env.HOLDINGS_PAPERS_SITE_URL) ? `${catalogBase(env.HOLDINGS_PAPERS_SITE_URL)}/papers` : null;
   let results = "";
   try {
     const found = findWork(db, { query, key, has: has ? [has] : undefined, limit, offset });
@@ -251,7 +262,7 @@ function library(db: DB, params: URLSearchParams, env: NodeJS.ProcessEnv, lan: b
       return `<a href="/${next ? `?${esc(next)}` : ""}#library">${label}</a>`;
     };
     results = found.total ? `<p class="s">${found.total === 1 ? "1 matching work" : `${number(found.total)} matching works · showing ${number(offset + 1)}–${number(Math.min(offset + limit, found.total))}`}</p>
-      <ul class="works">${found.works.map((w) => { const location = workLocations(db, w, corpus, catalogBase(env.HOLDINGS_QUOTES_URL), lan, found.total === 1); return `<li><div class="work-heading"><strong>${esc(w.title || "Untitled work")}</strong><span class="locations">${location.glyphs}</span></div>
+      <ul class="works">${found.works.map((w) => { const location = workLocations(db, w, corpus, papers, catalogBase(env.HOLDINGS_QUOTES_URL), lan, found.total === 1); return `<li><div class="work-heading"><strong>${esc(w.title || "Untitled work")}</strong><span class="locations">${location.glyphs}</span></div>
       <div class="s">${esc(w.creators.join(", ") || "Unknown author")}${w.year ? ` · ${esc(w.year)}` : ""}</div>
       <div>${Object.keys(w.holdings).filter((h) => h !== "notes").map((h) => `<span class="badge">${esc(h === "text" ? "Searchable text" : h === "file" ? "Files" : "Quotes / notes")}</span>`).join(" ") || (location.notesCount ? "" : '<span class="s">Bibliographic record only</span>')}${location.notesCount ? ` <span class="badge">${location.notesCount} Zotero ${location.notesCount === 1 ? "note" : "notes"}</span>` : ""}</div>
       <div class="s">${location.primaryHref ? `<a class="citekey-link" href="${esc(location.primaryHref)}" title="View in ${location.primaryLabel}"><code>${esc(w.citekey ? `@${w.citekey}` : w.key)}</code></a>` : `<code>${esc(w.citekey ? `@${w.citekey}` : w.key)}</code>`}</div>
@@ -263,7 +274,7 @@ function library(db: DB, params: URLSearchParams, env: NodeJS.ProcessEnv, lan: b
     if (!(error instanceof ToolError)) throw error;
     results = `<p class="problem" role="alert">${esc(error.message)}</p>`;
   }
-  return `<section id="library"><h2>Find a work</h2><p class="s">Browse your library, or search titles and authors. Use * for a word prefix.</p><p class="location-legend s">Locations: <span>${locationGlyph("Calibre")} Calibre</span><span>${locationGlyph("Zotero")} Zotero</span>${catalogBase(env.HOLDINGS_QUOTES_URL) ? `<span>${locationGlyph("Quotes")} Quotes</span>` : ""}</p>
+  return `<section id="library"><h2>Find a work</h2><p class="s">Browse your library, or search titles and authors. Use * for a word prefix.</p><p class="location-legend s">Locations: <span>${locationGlyph("Calibre")} Calibre</span><span>${locationGlyph("Zotero")} Zotero</span>${lan || catalogBase(env.HOLDINGS_PAPERS_SITE_URL) ? `<span>${locationGlyph("Papers")} Papers</span>` : ""}${catalogBase(env.HOLDINGS_QUOTES_URL) ? `<span>${locationGlyph("Quotes")} Quotes</span>` : ""}</p>
     <form method="get" action="/#library" class="search">
     <label>Title or author<input type="search" name="q" value="${esc(query)}" placeholder="e.g. systems thinking"></label>
     <label>Citekey, ISBN or item key<input name="key" value="${esc(key)}" placeholder="Optional exact key"></label>
@@ -316,8 +327,8 @@ function page(admin: boolean, content: string, showAdmin = true): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Holdings · ${admin ? "Admin" : "Library"}</title><link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
 :root{color-scheme:light dark;--bg:#f4f6f8;--panel:#fff;--text:#202b38;--line:#dce2e8;--mut:#526273;--link:#155b91;--up:#21633e;--warn:#805500;--bad:#ad2525}
-*{box-sizing:border-box}body{font:15px/1.6 system-ui,sans-serif;color:var(--text);background:var(--bg);max-width:76rem;margin:auto;padding:32px 24px}a{color:var(--link);text-underline-offset:3px}h1{font-size:2.3rem;letter-spacing:-.04em;margin:0}h2{font-size:1.25rem;margin:0 0 12px}p{margin:8px 0 16px}header{margin-bottom:24px}nav{display:flex;flex-wrap:wrap;gap:20px}section,.notice{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:24px;margin:20px 0;scroll-margin-top:20px;overflow-wrap:anywhere}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.stat{padding:18px;background:var(--panel);border:1px solid var(--line);border-radius:10px}.stat strong{display:block;font-size:1.8rem;line-height:1.3}.s{color:var(--mut);font-size:.88rem}.up,.answering{color:var(--up)}.warning{color:var(--warn)}.problem,.down{color:var(--bad)}.badge{display:inline-block;font-size:.8rem;font-weight:600;border:1px solid var(--line);border-radius:5px;padding:2px 7px;margin:2px 0}.notice{border-left:4px solid var(--link)}.notice p{margin:4px 0}.search{display:flex;flex-wrap:wrap;align-items:end;gap:12px}.search label{flex:1 1 180px;font-size:.88rem;font-weight:600}input,select,button{font:inherit;border:1px solid var(--line);border-radius:6px;padding:9px 10px}input,select{display:block;width:100%;margin-top:5px;color:var(--text);background:var(--panel)}button{background:var(--link);color:white;cursor:pointer}nav a[aria-current="page"]{font-weight:700;text-decoration-thickness:3px}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--link);outline-offset:3px}.note-text{white-space:pre-wrap;overflow-wrap:anywhere;border-left:2px solid var(--line);padding:8px 12px;margin:8px 0}.work-location{margin-top:8px;font-size:.88rem}.work-location summary{width:32px;min-height:32px;line-height:32px;list-style-position:inside;text-align:center}.work-location p{margin:10px 0}.location-link{display:inline-flex;text-decoration:none}.work-heading{display:flex;align-items:baseline;gap:10px}.locations{display:inline-flex;gap:5px;flex-shrink:0}.location-icon{display:inline-flex;vertical-align:middle;align-items:center;justify-content:center;width:24px;height:24px;border:1px solid var(--line);border-radius:5px;background:var(--panel)}.location-icon svg{width:18px;height:18px}.calibre{color:var(--link)}.zotero{color:#a53043}.location-legend{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px}.location-legend>span:not(:last-child){white-space:nowrap}.works{list-style:none;padding:0}.works li{padding:16px 0;border-bottom:1px solid var(--line)}code{font-size:.85rem;overflow-wrap:anywhere}.pagination{justify-content:space-between}.check{border-top:1px solid var(--line);padding:12px 0}summary{cursor:pointer}.fields{margin:12px 0}.fields>div{display:grid;grid-template-columns:minmax(140px,1fr) minmax(0,3fr);gap:16px;padding:8px 0;border-bottom:1px solid var(--line)}dt{font-weight:600}dd{margin:0;min-width:0}dd ul{margin:0;padding-left:20px}h3{font-size:1rem}.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;text-align:left}th,td{vertical-align:top;padding:12px 14px 12px 0;border-bottom:1px solid var(--line)}th{font-weight:600}.state{white-space:nowrap}.empty{padding:20px 0}.skip{position:absolute;top:-100px}.skip:focus{top:8px;background:var(--panel);padding:8px}
-@media(prefers-color-scheme:dark){:root{--bg:#151c24;--panel:#1d2732;--text:#e1e8ef;--line:#394858;--mut:#adbbc9;--link:#8dc8fa;--up:#8ed4a6;--warn:#e3c277;--bad:#ffa5a5}button{color:#151c24}.zotero{color:#ffa4b3}}
+*{box-sizing:border-box}body{font:15px/1.6 system-ui,sans-serif;color:var(--text);background:var(--bg);max-width:76rem;margin:auto;padding:32px 24px}a{color:var(--link);text-underline-offset:3px}h1{font-size:2.3rem;letter-spacing:-.04em;margin:0}h2{font-size:1.25rem;margin:0 0 12px}p{margin:8px 0 16px}header{margin-bottom:24px}nav{display:flex;flex-wrap:wrap;gap:20px}section,.notice{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:24px;margin:20px 0;scroll-margin-top:20px;overflow-wrap:anywhere}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.stat{padding:18px;background:var(--panel);border:1px solid var(--line);border-radius:10px}.stat strong{display:block;font-size:1.8rem;line-height:1.3}.s{color:var(--mut);font-size:.88rem}.up,.answering{color:var(--up)}.warning{color:var(--warn)}.problem,.down{color:var(--bad)}.badge{display:inline-block;font-size:.8rem;font-weight:600;border:1px solid var(--line);border-radius:5px;padding:2px 7px;margin:2px 0}.notice{border-left:4px solid var(--link)}.notice p{margin:4px 0}.search{display:flex;flex-wrap:wrap;align-items:end;gap:12px}.search label{flex:1 1 180px;font-size:.88rem;font-weight:600}input,select,button{font:inherit;border:1px solid var(--line);border-radius:6px;padding:9px 10px}input,select{display:block;width:100%;margin-top:5px;color:var(--text);background:var(--panel)}button{background:var(--link);color:white;cursor:pointer}nav a[aria-current="page"]{font-weight:700;text-decoration-thickness:3px}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--link);outline-offset:3px}.note-text{white-space:pre-wrap;overflow-wrap:anywhere;border-left:2px solid var(--line);padding:8px 12px;margin:8px 0}.work-location{margin-top:8px;font-size:.88rem}.work-location summary{width:32px;min-height:32px;line-height:32px;list-style-position:inside;text-align:center}.work-location p{margin:10px 0}.location-link{display:inline-flex;text-decoration:none}.work-heading{display:flex;align-items:baseline;gap:10px}.locations{display:inline-flex;gap:5px;flex-shrink:0}.location-icon{display:inline-flex;vertical-align:middle;align-items:center;justify-content:center;width:24px;height:24px;border:1px solid var(--line);border-radius:5px;background:var(--panel)}.location-icon svg{width:18px;height:18px}.calibre{color:var(--link)}.zotero{color:#a53043}.papers{color:#5b6b2f}.location-legend{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px}.location-legend>span:not(:last-child){white-space:nowrap}.works{list-style:none;padding:0}.works li{padding:16px 0;border-bottom:1px solid var(--line)}code{font-size:.85rem;overflow-wrap:anywhere}.pagination{justify-content:space-between}.check{border-top:1px solid var(--line);padding:12px 0}summary{cursor:pointer}.fields{margin:12px 0}.fields>div{display:grid;grid-template-columns:minmax(140px,1fr) minmax(0,3fr);gap:16px;padding:8px 0;border-bottom:1px solid var(--line)}dt{font-weight:600}dd{margin:0;min-width:0}dd ul{margin:0;padding-left:20px}h3{font-size:1rem}.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;text-align:left}th,td{vertical-align:top;padding:12px 14px 12px 0;border-bottom:1px solid var(--line)}th{font-weight:600}.state{white-space:nowrap}.empty{padding:20px 0}.skip{position:absolute;top:-100px}.skip:focus{top:8px;background:var(--panel);padding:8px}
+@media(prefers-color-scheme:dark){:root{--bg:#151c24;--panel:#1d2732;--text:#e1e8ef;--line:#394858;--mut:#adbbc9;--link:#8dc8fa;--up:#8ed4a6;--warn:#e3c277;--bad:#ffa5a5}button{color:#151c24}.zotero{color:#ffa4b3}.papers{color:#c3d48a}}
 @media(max-width:650px){body{padding:20px 12px}section{padding:16px}.stats{grid-template-columns:repeat(2,1fr)}.state{white-space:normal}th,td{padding-right:10px}.search button{width:100%}}
 </style></head><body><a class="skip" href="#main">Skip to content</a>
 <header><h1>Holdings${admin ? " admin" : ""}</h1><p>${admin ? "Library maintenance, data freshness, and authoring services." : "Your library across Zotero, Calibre, and the quote store."}</p>
