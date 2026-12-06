@@ -1,5 +1,5 @@
 import { type DB, now } from "./db.js";
-import { type BookEntry, type CountEntry, snapshot } from "./feeds.js";
+import { type BookEntry, type CountEntry, type PaperEntry, snapshot } from "./feeds.js";
 import { holdingsFeeds } from "./queries.js";
 import { isbn13, isbnsOf, workKey } from "./works.js";
 
@@ -70,6 +70,17 @@ export const CHECKS: Check[] = [
       }
       return findings;
     },
+  },
+  {
+    // papers-mcp leaves out trashed items itself, so a finding here is the two catching up with Zotero at different times.
+    name: "papers-are-works",
+    fix: "papers-mcp",
+    feeds: (db) => ["papers", ...zoteroFeeds(db)],
+    applies: (env) => !!env.HOLDINGS_PAPERS_URL?.trim() && env.HOLDINGS_PAPERS_URL.trim().toLowerCase() !== "off",
+    run: (db) => snapshot<PaperEntry>(db, "papers").flatMap((p) => {
+      const why = missingItem(db, p.zotero.library, p.zotero.key);
+      return why ? [{ ref: `paper:${p.zotero.library}/${p.zotero.key}`, detail: `papers-mcp lists ${p.zotero.library}/${p.zotero.key}, which is ${why}.`, severity: "drift" as const, allowanceMs: HOUR }] : [];
+    }),
   },
   {
     name: "one-quote-work-per-item",

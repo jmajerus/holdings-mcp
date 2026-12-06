@@ -110,8 +110,21 @@ export interface Bibliography {
 /** At most this many citekeys to a request. */
 export const MAX_CITEKEYS = 500;
 
-export function bibliography(db: DB, citekeys: string[]): Bibliography {
+export function bibliography(db: DB, citekeys: string[], keys: string[] = []): Bibliography {
   const out: Bibliography = { items: [], unfiled: [], ambiguous: [], missing: [] };
+  // Zotero items asked for by key (zotero:<library>/<key>, or <library>/<key>), for a work with no citekey; each id is the key as asked.
+  const zoteroWork = db.prepare("SELECT key FROM works WHERE key = ? AND kind = 'zotero'").pluck();
+  const asked = new Set<string>();
+  for (const raw of keys) {
+    const key = raw.trim();
+    const work = key.startsWith("zotero:") ? key : `zotero:${key}`;
+    if (!key || asked.has(work)) continue;
+    asked.add(work);
+    const at = work.lastIndexOf("/");
+    const data = zoteroWork.get(work) ? db.prepare("SELECT data FROM zotero_items WHERE library = ? AND key = ? AND deleted = 0").pluck().get(work.slice("zotero:".length, at), work.slice(at + 1)) as string | undefined : undefined;
+    if (typeof data === "string") out.items.push(toCsl(JSON.parse(data) as Zotero, key));
+    else out.missing.push(key);
+  }
   const works = db.prepare("SELECT DISTINCT w.key, w.kind FROM works w JOIN work_keys k ON k.work_key = w.key WHERE k.key = ? AND k.kind = ? ORDER BY w.key");
   const item = db.prepare("SELECT data FROM zotero_items WHERE library = ? AND key = ? AND deleted = 0").pluck();
   const book = db.prepare("SELECT ref, detail FROM holdings WHERE work_key = ? AND form IN ('text', 'file') AND ref NOT LIKE 'zotero:%' ORDER BY form = 'text' DESC, ref");

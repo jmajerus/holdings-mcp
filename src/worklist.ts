@@ -12,6 +12,7 @@ import { pathSegment } from "./urls.js";
 
 const LABELS: Record<string, string> = {
   "items-exist": "A feed names a Zotero item that isn't there",
+  "papers-are-works": "papers-mcp lists an item that isn't a work",
   "one-quote-work-per-item": "Two quote-mcp works name one item",
   "one-work-per-exact-key": "One key names two works",
   "filed-but-unmatched": "Filed in Zotero, not matched in corpus-mcp",

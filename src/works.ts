@@ -1,5 +1,5 @@
 import { type DB, getMeta, now, setMeta } from "./db.js";
-import { type BookEntry, type CountEntry, snapshot } from "./feeds.js";
+import { type BookEntry, type CountEntry, type PaperEntry, snapshot } from "./feeds.js";
 
 /**
  * Rebuilds works, their keys, and their holdings from the Zotero mirror and the feeds' last snapshots
@@ -81,6 +81,7 @@ export interface RebuildResult {
 export function rebuildWorks(db: DB): RebuildResult {
   const books = snapshot<BookEntry>(db, "books");
   const counts = snapshot<CountEntry>(db, "counts");
+  const papers = snapshot<PaperEntry>(db, "papers");
   const items = db.prepare(`SELECT library, key, item_type, parent_key, data FROM zotero_items WHERE deleted = 0`).all() as
     { library: string; key: string; item_type: string; parent_key: string | null; data: string }[];
 
@@ -111,6 +112,16 @@ export function rebuildWorks(db: DB): RebuildResult {
     const data = JSON.parse(item.data) as ZoteroData;
     if (data.linkMode === "linked_url") continue;
     holdings.push({ work_key: parent, form: "file", ref: `zotero:${item.key}`, detail: { source: "zotero", key: item.key, title: data.title ?? null, content_type: data.contentType ?? null, filename: data.filename ?? null } });
+  }
+
+  // A paper papers-mcp has indexed is a text holding of its item. One that isn't a work is reported (src/checks.ts).
+  for (const paper of papers) {
+    const target = workKey(paper.zotero.library, paper.zotero.key);
+    if (!paper.has_text || works.get(target)?.kind !== "zotero") continue;
+    holdings.push({
+      work_key: target, form: "text", ref: `paper:${paper.zotero.key}`,
+      detail: { source: "papers", key: paper.zotero.key, library: paper.zotero.library, pdfs: paper.pdfs.map((p) => ({ attachment: p.attachment, pages: p.pages ?? null, page_labels: p.page_labels ?? null })) },
+    });
   }
 
   for (const book of books) {
