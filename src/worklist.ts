@@ -119,7 +119,51 @@ export function nextStep(db: DB, item: WorklistItem): string {
     const other = item.ref.startsWith("book:") ? "confirm another item on the book's page in corpus-mcp" : "match the work to another item in quote-mcp";
     return /trash/.test(item.detail) ? `Restore the item from Zotero's trash, or ${other}.` : `File the item in Zotero again, or ${other}.`;
   }
+  if (item.check === "filed-but-unmatched") {
+    const book = bookOf(db, item.ref);
+    const citekey = items.length === 1 ? (db.prepare("SELECT citekey FROM works WHERE key = ?").get(`zotero:${items[0]}`) as { citekey: string | null } | undefined)?.citekey : null;
+    return `Confirm the match on the book's page in corpus-mcp${book && citekey ? ` (or pin_citekey ${book} ${citekey})` : ""}, or remove the Calibre UUID from the item's Extra if it's another book.`;
+  }
+  if (item.check === "one-work-per-exact-key" && item.owner === "corpus-mcp") {
+    return "If it's the same book, match the book to the Zotero item in corpus-mcp; if not, pin a different citekey on the book's page.";
+  }
   return "";
+}
+
+/** The object a fix acts on in its owner's service, so that service can find its items without parsing ref. */
+function targetOf(db: DB, item: WorklistItem): { service: string; id: string } | undefined {
+  if (item.owner === "corpus-mcp") {
+    const calibre = item.ref.startsWith("citekey:") ? /\bcalibre:[0-9a-f-]+/.exec(item.detail)?.[0] : item.ref;
+    const book = calibre ? bookOf(db, calibre) : null;
+    return book ? { service: "corpus-mcp", id: book } : undefined;
+  }
+  if (item.owner === "quote-mcp") {
+    const id = /^quote:(\d+)$/.exec(item.ref)?.[1] ?? /quote-mcp works? (\d+)/.exec(item.detail)?.[1];
+    return id ? { service: "quote-mcp", id } : undefined;
+  }
+  if (item.owner === "papers-mcp") {
+    const key = /^paper:(?:users|groups)\/\d+\/([A-Z0-9]{8})$/.exec(item.ref)?.[1];
+    return key ? { service: "papers-mcp", id: key } : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * GET /api/worklist[?owner=]: what /worklist shows (needs a person, not dismissed), uncapped, for a service
+ * to show its own items on its admin pages. fix is the sentence the page shows, else the check's fix.
+ */
+export function worklistJson(db: DB, owner: string | undefined, origin: string) {
+  const fixes = new Map((db.prepare("SELECT name, fix FROM checks").all() as { name: string; fix: string }[]).map((c) => [c.name, c.fix]));
+  const { open } = worklist(db, owner);
+  return {
+    owner: owner ?? null, count: open.length,
+    worklist: `${origin}/worklist${owner ? `?owner=${queryValue(owner)}` : ""}`,
+    items: open.map((item) => {
+      const target = targetOf(db, item);
+      return { check: item.check, label: item.label, owner: item.owner, severity: item.severity, ref: item.ref, detail: item.detail,
+        fix: nextStep(db, item) || fixes.get(item.check) || "", first_seen: item.first_seen, ...(target ? { target } : {}) };
+    }),
+  };
 }
 
 const hidden = (item: WorklistItem) => `<input type="hidden" name="check" value="${esc(item.check)}"><input type="hidden" name="ref" value="${esc(item.ref)}">`;
@@ -159,6 +203,12 @@ async function form(req: http.IncomingMessage): Promise<URLSearchParams | null> 
 export async function sendWorklist(db: DB, req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
   const text = (status: number, message: string, headers: Record<string, string> = {}) =>
     void res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", ...headers }).end(message);
+  if (url.pathname === "/api/worklist") {
+    const json = { "content-type": "application/json", "cache-control": "no-store" };
+    if (req.method !== "GET") return void res.writeHead(405, { ...json, allow: "GET" }).end(JSON.stringify({ error: "GET the worklist." }));
+    const owner = url.searchParams.get("owner")?.trim() || undefined;
+    return void res.writeHead(200, json).end(JSON.stringify(worklistJson(db, owner, `http://${req.headers.host}`)));
+  }
   if (url.pathname === "/worklist") {
     if (req.method !== "GET") return text(405, "GET the worklist.", { allow: "GET" });
     // An owner with no items, or none we know, is an empty list: a dashboard's link shouldn't break when its count reaches zero.

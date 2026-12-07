@@ -117,7 +117,10 @@ On live data at 2026-11-04: five checks `ok`, none failing; `one-work-per-exact-
 
 **`/worklist`** (built) is a LAN page over these results for what needs a person, with links to the fix and a
 dismissal with a reason. `/worklist?owner=<service>` lists only that owner's items; an owner with none
-is an empty list. It isn't a queue of its own. The parser audit's records in quote-mcp aren't in it; step 2's
+is an empty list. `GET /api/worklist?owner=<service>` (LAN only) returns the same items as JSON, uncapped, with
+the sentence the page shows as `fix` and, where there is one, `target: { service, id }`: the object the fix acts on
+in the owner's service (a corpus-mcp book id, a quote-mcp work id, a papers-mcp item key), so a service can show
+its own items on its admin pages. It isn't a queue of its own. The parser audit's records in quote-mcp aren't in it; step 2's
 quote feed would bring them in.
 
 ## Checks after a deploy

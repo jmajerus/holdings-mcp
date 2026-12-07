@@ -68,7 +68,7 @@ export function serveHttp(db: DB, options: ServeOptions): Promise<http.Server> {
         }
         return void res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(url.pathname === "/admin" ? await adminPage(db) : await homePage(db, process.env, url.searchParams, via === "lan"));
       }
-      if (url.pathname.startsWith("/zotero/") || url.pathname === "/api/refresh" || url.pathname === "/api/checks" || url.pathname === "/api/zotero/stats" || url.pathname === "/api/bibliography" || url.pathname === "/worklist" || url.pathname.startsWith("/worklist/")) {
+      if (url.pathname.startsWith("/zotero/") || url.pathname === "/api/refresh" || url.pathname === "/api/checks" || url.pathname === "/api/zotero/stats" || url.pathname === "/api/bibliography" || url.pathname === "/api/worklist" || url.pathname === "/worklist" || url.pathname.startsWith("/worklist/")) {
         if (via !== "lan") return void res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "Not found." }));
         if (url.pathname === "/api/refresh") return await refreshNow(db, options.refresher, req, res);
         if (url.pathname === "/api/checks") return sendChecks(db, req, res, url);
@@ -78,7 +78,7 @@ export function serveHttp(db: DB, options: ServeOptions): Promise<http.Server> {
           return void res.writeHead(200, json).end(JSON.stringify(zoteroStats(db)));
         }
         if (url.pathname === "/api/bibliography") return sendBibliography(db, req, res, url);
-        if (url.pathname === "/worklist" || url.pathname === "/worklist/dismiss" || url.pathname === "/worklist/restore") return await sendWorklist(db, req, res, url);
+        if (url.pathname === "/api/worklist" || url.pathname === "/worklist" || url.pathname === "/worklist/dismiss" || url.pathname === "/worklist/restore") return await sendWorklist(db, req, res, url);
         if (url.pathname.startsWith("/worklist/")) return void res.writeHead(404).end();
         return sendZoteroApi(db, req, res, url);
       }

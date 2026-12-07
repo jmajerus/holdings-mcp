@@ -338,6 +338,15 @@ describe("worklist", () => {
     expect(quotes).toContain("quote:5");
     expect(quotes).not.toContain("book:main:2");
     expect(await (await fetch(`${base}/worklist`)).text()).toContain('href="/worklist?owner=corpus-mcp"');
+    const api = await (await fetch(`${base}/api/worklist?owner=quote-mcp`)).json() as Record<string, unknown>;
+    expect(api).toMatchObject({ owner: "quote-mcp", count: 1, worklist: `${base}/worklist?owner=quote-mcp`,
+      items: [{ check: "items-exist", ref: "quote:5", severity: "fail", target: { service: "quote-mcp", id: "5" } }] });
+    expect((api.items as { fix: string }[])[0].fix).toMatch(/match the work to another item in quote-mcp/);
+    const corpus = await (await fetch(`${base}/api/worklist?owner=corpus-mcp`)).json() as { count: number; items: { ref: string; target?: unknown }[] };
+    expect(corpus.count).toBe(1);
+    expect(corpus.items[0]).toMatchObject({ ref: "book:main:2", target: { service: "corpus-mcp", id: "main:2" } });
+    expect(await (await fetch(`${base}/api/worklist?owner=nobody`)).json()).toMatchObject({ owner: "nobody", count: 0, items: [] });
+    expect((await fetch(`${base}/api/worklist`, { method: "POST" })).status).toBe(405);
     const unknown = await fetch(`${base}/worklist?owner=nobody`);
     expect(unknown.status).toBe(200);
     expect(await unknown.text()).toContain("Nothing needs you right now.");
