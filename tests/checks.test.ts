@@ -498,6 +498,8 @@ describe("home page", () => {
     expect(page.indexOf("<strong>concept-clusters")).toBeGreaterThan(clients);
     expect(page).toContain(`href="${fakeBase}/admin/zotero"`);
     expect(page).toContain('href="/worklist"');
+    expect(page).toContain('href="http://authoring-ops-mcp.localdomain:8000/admin"');
+    expect(await adminPage(db, { HOLDINGS_LINKS: `${everything},authoring-ops-mcp=http://ops.lan:9000` })).toContain('href="http://ops.lan:9000/admin"');
     const fromFeed = await adminPage(db, { HOLDINGS_LINKS: "quote-mcp=@,papers-mcp=@,terminology-mcp=@,iasp-mcp=@,zotero-mcp=@,concept-clusters=@,typo=@".replaceAll("@", fakeBase) });
     expect(fromFeed).toContain('href="http://books.example:8000/admin"');
     expect(fromFeed).toContain("entries it can't use: typo");

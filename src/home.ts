@@ -35,6 +35,9 @@ const CLIENTS: Entry[] = [
   { name: "concept-clusters", about: "Concept Clusters authoring", base: "http://cc-authoring.localdomain:8787", probe: "/", links: [["Admin", "/admin"]] },
 ];
 
+/** The suite's sentinel: every service's state and deploys, with links to their admin pages. Linked, not probed. */
+const OPS: Entry = { name: "authoring-ops-mcp", about: "The whole suite", base: "http://authoring-ops-mcp.localdomain:8000", probe: "/health", links: [["Admin", "/admin"]] };
+
 export interface Status { state: "up" | "answering" | "problem" | "down"; commit?: string; deployedAt?: string }
 
 /** Names and addresses from HOLDINGS_LINKS. A bad entry is skipped, and named on the page rather than failing it. */
@@ -310,11 +313,13 @@ export async function adminPage(db: DB, env: NodeJS.ProcessEnv = process.env): P
     ${c.examples.length ? `<h3>Example findings</h3>${present(c.examples)}${c.count > c.examples.length ? `<p class="s">Showing ${c.examples.length} of ${number(c.count)} findings, as in the check response.</p>` : ""}` : c.result === "ok" ? "<p>No issues found.</p>" : ""}
     <p><strong>Next step:</strong> ${esc(c.fix)}</p></details>`).join("");
   const health = healthStatus(db, env);
-  const unknown = [...links.keys()].filter((name) => ![...SERVICES, ...CLIENTS].some((e) => e.name === name));
+  const unknown = [...links.keys()].filter((name) => ![...SERVICES, ...CLIENTS, OPS].some((e) => e.name === name));
+  const ops = withAddress(db, OPS, links).base;
   const problems = [...bad, ...unknown];
   return page(true, `
 ${problems.length ? `<p class="problem">HOLDINGS_LINKS has entries it can't use: ${esc(problems.join(", "))}.</p>` : ""}
 <aside class="notice"><strong>${waiting ? `${number(waiting)} findings need a person` : "Nothing waiting on the worklist"}</strong><p>Review matching problems and citation conflicts, or dismiss findings you have checked.</p><a href="/worklist">Open worklist →</a></aside>
+<aside class="notice"><strong>The whole suite</strong><p>authoring-ops-mcp: every service's state and deploy, what each failing source said, and links to their admin pages.</p><a href="${esc(ops)}/admin">Open suite admin →</a></aside>
 <section id="server-health"><h2>Server health</h2><p class="s">Current server response, library state, feed errors, and full deployment information.</p>${present({ ...health, checks: { ok_count: health.checks.ok, drift: health.checks.drift, fail: health.checks.fail, skipped: health.checks.skipped, failing: health.checks.failing } })}</section>
 <section id="checks"><h2>Cross-service checks</h2><p class="s">${summary.ok} passed · ${summary.drift} drift · ${summary.fail} failed · ${summary.skipped} not checked. Drift means services differ; expand a check for details and next steps.</p>${checks || '<p>No checks have run yet. Results appear after a refresh.</p>'}</section>
 <section id="readers"><h2>Zotero readers</h2><p class="s">Clients that have read the Zotero mirror, including their library, last read time, and requested library version.</p>${status.zotero_readers.length ? present(status.zotero_readers) : "<p>No clients have read the Zotero mirror yet.</p>"}</section>
