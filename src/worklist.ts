@@ -1,7 +1,7 @@
 import type http from "node:http";
-import { checkSummary } from "./checks.js";
+import { SERVICE_CHECKS, checkSummary, needsPerson, ownerOf } from "./checks.js";
 import { type DB, now } from "./db.js";
-import { pathSegment } from "./urls.js";
+import { pathSegment, queryValue } from "./urls.js";
 
 /**
  * What the cross-service checks found that needs a person, at /worklist on the LAN. It's a view of the check
@@ -19,8 +19,6 @@ const LABELS: Record<string, string> = {
   "likely-missed-matches": "Unfiled book shares or prints an ISBN of a Zotero item",
 };
 
-/** Services and sources: shown as a banner, since no row of data would fix them. */
-const SERVICE_CHECKS = new Set(["zotero-readers-in-step"]);
 const REASON_MAX = 500;
 
 export interface WorklistItem {
@@ -30,26 +28,14 @@ export interface WorklistItem {
   detail: string;
   severity: string;
   first_seen: string;
+  /** The service whose data the fix changes (ownerOf in src/checks.ts). */
+  owner: string;
   dismissed?: { reason: string; at: string };
 }
 
 interface Row { check_name: string; ref: string; detail: string; severity: string; first_seen: string; reason: string | null; dismissed_at: string | null }
 
-/** A citekey on one work in each library is the same work twice, which is expected; two works in one library clash. */
-function acrossLibraries(detail: string): boolean {
-  const libraries = detail.match(/(?:users|groups)\/\d+/g) ?? [];
-  return libraries.length > 1 && new Set(libraries).size === libraries.length;
-}
-
-/** Whether a finding should wait for a person: anything failing, plus the kinds that only a person ever resolves. */
-function needsPerson(check: string, ref: string, detail: string, severity: string): boolean {
-  if (SERVICE_CHECKS.has(check)) return false;
-  if (severity === "fail") return true;
-  if (check === "likely-missed-matches") return true;
-  return ref.startsWith("citekey:") && !acrossLibraries(detail);
-}
-
-export function worklist(db: DB): { open: WorklistItem[]; dismissed: WorklistItem[]; banners: string[] } {
+export function worklist(db: DB, owner?: string): { open: WorklistItem[]; dismissed: WorklistItem[]; banners: string[] } {
   const rows = db.prepare(`SELECT f.check_name, f.ref, f.detail, f.severity, f.first_seen, d.reason, d.at AS dismissed_at
     FROM check_findings f LEFT JOIN check_dismissals d ON d.check_name = f.check_name AND d.ref = f.ref AND d.detail = f.detail
     ORDER BY f.first_seen, f.check_name, f.ref`).all() as Row[];
@@ -57,7 +43,8 @@ export function worklist(db: DB): { open: WorklistItem[]; dismissed: WorklistIte
   const dismissed: WorklistItem[] = [];
   for (const r of rows) {
     if (!needsPerson(r.check_name, r.ref, r.detail, r.severity)) continue;
-    const item: WorklistItem = { check: r.check_name, label: LABELS[r.check_name] ?? r.check_name, ref: r.ref, detail: r.detail, severity: r.severity, first_seen: r.first_seen };
+    const item: WorklistItem = { check: r.check_name, label: LABELS[r.check_name] ?? r.check_name, ref: r.ref, detail: r.detail, severity: r.severity, first_seen: r.first_seen, owner: ownerOf(r.check_name, r.ref, r.detail) };
+    if (owner !== undefined && item.owner !== owner) continue;
     if (r.dismissed_at) dismissed.push({ ...item, dismissed: { reason: r.reason ?? "", at: r.dismissed_at } });
     else open.push(item);
   }
@@ -137,11 +124,11 @@ export function nextStep(db: DB, item: WorklistItem): string {
 
 const hidden = (item: WorklistItem) => `<input type="hidden" name="check" value="${esc(item.check)}"><input type="hidden" name="ref" value="${esc(item.ref)}">`;
 
-function page(db: DB): string {
-  const { open, dismissed, banners } = worklist(db);
+function page(db: DB, owner?: string): string {
+  const { open, dismissed, banners } = worklist(db, owner);
   const summary = checkSummary(db);
   const row = (item: WorklistItem, i: number) => `<tr><td><span class="${item.severity === "fail" ? "fail" : "drift"}">${item.severity}</span></td>
-<td><strong>${esc(item.label)}</strong><div>${esc(item.detail)}</div>${nextStep(db, item) ? `<div class="s">${esc(nextStep(db, item))}</div>` : ""}<div class="s">${esc(item.ref)} · first seen ${esc(item.first_seen.slice(0, 10))}${links(db, item) ? ` · ${links(db, item)}` : ""}</div></td>
+<td><strong>${esc(item.label)}</strong><div>${esc(item.detail)}</div>${nextStep(db, item) ? `<div class="s">${esc(nextStep(db, item))}</div>` : ""}<div class="s">${owner ? "" : `<a href="/worklist?owner=${esc(queryValue(item.owner))}">${esc(item.owner)}</a> · `}${esc(item.ref)} · first seen ${esc(item.first_seen.slice(0, 10))}${links(db, item) ? ` · ${links(db, item)}` : ""}</div></td>
 <td><form method="post" action="/worklist/dismiss">${hidden(item)}<label class="s" for="reason-${i}">Why is this fine?</label><input id="reason-${i}" name="reason" required maxlength="${REASON_MAX}"><button>Dismiss</button></form></td></tr>`;
   const done = (item: WorklistItem) => `<tr><td><strong>${esc(item.label)}</strong><div>${esc(item.detail)}</div><div class="s">${esc(item.dismissed!.reason)} · ${esc(item.dismissed!.at.slice(0, 10))}</div></td>
 <td><form method="post" action="/worklist/restore">${hidden(item)}<button>Bring back</button></form></td></tr>`;
@@ -149,7 +136,7 @@ function page(db: DB): string {
 <style>:root{color-scheme:light dark;--line:#8884;--mut:#777;--fail:#b3261e;--drift:#9a6700}body{font:15px/1.5 system-ui,sans-serif;max-width:60rem;margin:0 auto;padding:24px 16px}
 h1{margin:0 0 4px}table{border-collapse:collapse;width:100%}td{vertical-align:top;padding:10px 12px 10px 0;border-bottom:1px solid var(--line)}.s{color:var(--mut);font-size:.87rem}
 .fail{color:var(--fail);font-weight:600}.drift{color:var(--drift);font-weight:600}.banner{border-left:3px solid var(--fail);padding:6px 12px;margin:8px 0}input:not([type=hidden]){display:block;width:13rem;max-width:100%;margin:2px 0 6px}section{margin-top:24px;overflow-x:auto}</style></head><body>
-<nav><a href="/">Library</a> · <a href="/admin">← Admin</a></nav><h1>Holdings worklist</h1><p class="s">${open.length} waiting · checks: ${summary.ok} ok, ${summary.drift} drift, ${summary.fail} fail, ${summary.skipped} skipped. Fix an item at its source and it leaves at the next refresh.</p>
+<nav><a href="/">Library</a> · <a href="/admin">← Admin</a></nav><h1>Holdings worklist${owner ? `: ${esc(owner)}` : ""}</h1>${owner ? `<p>Only the items ${esc(owner)} owns, the service whose data the fix changes. <a href="/worklist">See the whole list</a>.</p>` : ""}<p class="s">${open.length} waiting · checks: ${summary.ok} ok, ${summary.drift} drift, ${summary.fail} fail, ${summary.skipped} skipped. Fix an item at its source and it leaves at the next refresh.</p>
 ${banners.map((b) => `<div class="banner">${esc(b)}</div>`).join("")}
 <section>${open.length ? `<table>${open.map(row).join("")}</table>` : "<p>Nothing needs you right now.</p>"}</section>
 ${dismissed.length ? `<section><details><summary>${dismissed.length} dismissed</summary><table>${dismissed.map(done).join("")}</table></details></section>` : ""}
@@ -174,7 +161,9 @@ export async function sendWorklist(db: DB, req: http.IncomingMessage, res: http.
     void res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", ...headers }).end(message);
   if (url.pathname === "/worklist") {
     if (req.method !== "GET") return text(405, "GET the worklist.", { allow: "GET" });
-    return void res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(page(db));
+    // An owner with no items, or none we know, is an empty list: a dashboard's link shouldn't break when its count reaches zero.
+    const owner = url.searchParams.get("owner")?.trim() || undefined;
+    return void res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(page(db, owner));
   }
   if (req.method !== "POST") return text(405, "POST to change the worklist.", { allow: "POST" });
   // A page elsewhere can post a form to a LAN address, so a browser's Origin has to be this host.

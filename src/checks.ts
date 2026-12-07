@@ -164,6 +164,40 @@ export const CHECKS: Check[] = [
   },
 ];
 
+/**
+ * Whose data a finding's fix changes, as a suite service name: what a dashboard counts it against, and what
+ * /worklist?owner= filters by. "person" would be no help here, since everything on the worklist waits for one.
+ */
+export function ownerOf(check: string, ref: string, detail: string): string {
+  switch (check) {
+    case "items-exist": return ref.startsWith("book:") ? "corpus-mcp" : "quote-mcp";
+    case "papers-are-works": return "papers-mcp";
+    case "one-quote-work-per-item": return "quote-mcp";
+    // A citekey a Calibre book also has came from corpus-mcp (pinned or proposed); two items' clash is fixed in Zotero.
+    case "one-work-per-exact-key": return !ref.startsWith("citekey:") ? "holdings-mcp" : /\bcalibre:|\bmain:/.test(detail) ? "corpus-mcp" : "zotero-mcp";
+    case "filed-but-unmatched": case "likely-missed-matches": return "corpus-mcp";
+    case "zotero-readers-in-step": return ref;
+    default: return "holdings-mcp";
+  }
+}
+
+/** Services and sources: shown on /worklist as a banner, since no row of data would fix them. */
+export const SERVICE_CHECKS = new Set(["zotero-readers-in-step"]);
+
+/** A citekey on one work in each library is the same work twice, which is expected; two works in one library clash. */
+function acrossLibraries(detail: string): boolean {
+  const libraries = detail.match(/(?:users|groups)\/\d+/g) ?? [];
+  return libraries.length > 1 && new Set(libraries).size === libraries.length;
+}
+
+/** Whether a finding should wait for a person (on /worklist): anything failing, plus the kinds only a person ever resolves. */
+export function needsPerson(check: string, ref: string, detail: string, severity: string): boolean {
+  if (SERVICE_CHECKS.has(check)) return false;
+  if (severity === "fail") return true;
+  if (check === "likely-missed-matches") return true;
+  return ref.startsWith("citekey:") && !acrossLibraries(detail);
+}
+
 /** HOLDINGS_ZOTERO_READERS: who should be reading /zotero, as name=address:seconds[,…]. A bad entry is an error, not a silent gap. */
 export function zoteroReaders(env: NodeJS.ProcessEnv = process.env): { name: string; address: string; seconds: number }[] {
   return (env.HOLDINGS_ZOTERO_READERS ?? "").split(",").map((s) => s.trim()).filter(Boolean).map((entry) => {
@@ -242,20 +276,30 @@ export function runChecks(db: DB, env: NodeJS.ProcessEnv = process.env, at = Dat
 
 interface FindingRow { check_name: string; ref: string; detail: string; severity: string; first_seen: string; last_seen: string }
 
-/** The stored results, with up to ten examples each; since: only findings first seen at or after that time. */
+/**
+ * The stored results, with up to ten examples each; since: only findings first seen at or after that time.
+ * Each example has its owner and whether it's waiting on /worklist (needs a person, not dismissed); owners and
+ * waiting count every finding, not only the examples.
+ */
 export function checkResults(db: DB, since?: string) {
   const feeds = new Map(holdingsFeeds(db).map((f) => [f.name, f.ok_at]));
   const rows = db.prepare("SELECT name, result, fix, feeds, reason, at FROM checks ORDER BY name").all() as { name: string; result: string; fix: string; feeds: string; reason: string | null; at: string }[];
   const findings = db.prepare(`SELECT check_name, ref, detail, severity, first_seen, last_seen FROM check_findings
     WHERE check_name = ? AND (? IS NULL OR first_seen >= ?) ORDER BY severity = 'fail' DESC, first_seen, ref`);
+  const dismissed = new Set((db.prepare("SELECT check_name, ref, detail FROM check_dismissals").all() as { check_name: string; ref: string; detail: string }[])
+    .map((d) => JSON.stringify([d.check_name, d.ref, d.detail])));
   return rows.map((row) => {
-    const all = findings.all(row.name, since ?? null, since ?? null) as FindingRow[];
+    const all = (findings.all(row.name, since ?? null, since ?? null) as FindingRow[]).map((f) => ({ ...f,
+      owner: ownerOf(f.check_name, f.ref, f.detail),
+      waiting: needsPerson(f.check_name, f.ref, f.detail, f.severity) && !dismissed.has(JSON.stringify([f.check_name, f.ref, f.detail])) }));
+    const tally = (some: typeof all) => some.reduce<Record<string, number>>((n, f) => ({ ...n, [f.owner]: (n[f.owner] ?? 0) + 1 }), {});
     return {
       name: row.name, result: row.result, count: all.length, fix: row.fix, checked_at: row.at,
       ...(row.reason ? { reason: row.reason } : {}),
       ...(all.length ? { first_seen: all.map((f) => f.first_seen).sort()[0] } : {}),
       feeds: (JSON.parse(row.feeds) as string[]).map((name) => ({ name, ok_at: feeds.get(name) ?? null })),
-      examples: all.slice(0, EXAMPLES).map(({ ref, detail, severity, first_seen, last_seen }) => ({ ref, detail, severity, first_seen, last_seen })),
+      owners: tally(all), waiting: tally(all.filter((f) => f.waiting)),
+      examples: all.slice(0, EXAMPLES).map(({ ref, detail, severity, first_seen, last_seen, owner, waiting }) => ({ ref, detail, severity, first_seen, last_seen, owner, waiting })),
     };
   });
 }

@@ -315,6 +315,34 @@ describe("worklist", () => {
     expect(refs()).toEqual(["book:main:2", `calibre:${UUID}`, "citekey:same2001"]);
   });
 
+  it("names each finding's owner, counts them, and filters the list by owner", async () => {
+    item("AAAA0001", { ISBN: "9781098151330", citationKey: "both2001" });
+    item("CCCC0001", { citationKey: "same2001" });
+    item("CCCC0002", { citationKey: "same2001" });
+    const start = Date.now();
+    run([...missed(), book("main:2", { zotero: { library: LIB, key: "GONE0001" } })], [quoted(5, { zotero: { library: LIB, key: "GONE0002" } })], {}, start);
+    runChecks(db, {}, start + 2 * HOUR);
+    const checks = checkResults(db);
+    const exist = checks.find((c) => c.name === "items-exist")!;
+    expect(exist.owners).toEqual({ "corpus-mcp": 1, "quote-mcp": 1 });
+    expect(exist.waiting).toEqual({ "corpus-mcp": 1, "quote-mcp": 1 });
+    expect(exist.examples.map((e) => [e.ref, e.owner, e.waiting]).sort()).toEqual([["book:main:2", "corpus-mcp", true], ["quote:5", "quote-mcp", true]]);
+    expect(checks.find((c) => c.name === "one-work-per-exact-key")!.examples[0]).toMatchObject({ ref: "citekey:same2001", owner: "zotero-mcp", waiting: true });
+    expect(checks.find((c) => c.name === "likely-missed-matches")!.examples[0]).toMatchObject({ owner: "corpus-mcp" });
+    dismiss(db, "likely-missed-matches", `calibre:${UUID}`, "Another edition");
+    expect(checkResults(db).find((c) => c.name === "likely-missed-matches")).toMatchObject({ owners: { "corpus-mcp": 1 }, waiting: {} });
+    expect(worklist(db, "quote-mcp").open.map((i) => i.ref)).toEqual(["quote:5"]);
+    const quotes = await (await fetch(`${base}/worklist?owner=quote-mcp`)).text();
+    expect(quotes).toContain("Holdings worklist: quote-mcp");
+    expect(quotes).toContain('href="/worklist">See the whole list');
+    expect(quotes).toContain("quote:5");
+    expect(quotes).not.toContain("book:main:2");
+    expect(await (await fetch(`${base}/worklist`)).text()).toContain('href="/worklist?owner=corpus-mcp"');
+    const unknown = await fetch(`${base}/worklist?owner=nobody`);
+    expect(unknown.status).toBe(200);
+    expect(await unknown.text()).toContain("Nothing needs you right now.");
+  });
+
   it("keeps a citekey on the list when two of its works are in one library, even if another library has it too", () => {
     item("CCCC0001", { citationKey: "same2001" });
     item("CCCC0002", { citationKey: "same2001" });

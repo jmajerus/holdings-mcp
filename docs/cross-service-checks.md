@@ -104,6 +104,10 @@ The quote and anchor checks need read-only snapshots. Each is LAN-only, with an 
 - **`/health`** gains a summary: how many checks are `ok`, `drift`, `fail`, and `skipped`, and
   the names of those failing, so the state is visible over HTTP without MCP.
 - **`GET /api/checks`** (LAN only) returns the full results, as `holdings_status` does.
+  Each example has an `owner`, the suite service whose data its fix changes (`corpus-mcp`, `quote-mcp`,
+  `papers-mcp`, `zotero-mcp`, `holdings-mcp`, or a Zotero reader's name), and `waiting`, true when it's open on
+  `/worklist`. Since examples stop at ten, each check also has `owners` and `waiting`, counts per owner of all its
+  findings and of those waiting: `{ "corpus-mcp": 2, "quote-mcp": 1 }`. The check's `fix` text stays as it is.
 - **`checks` and `check_findings` tables** keep each check's last result, and findings with when each was
   first and last seen, so the results can say how long something's been wrong. `holdings_status` and
   `GET /api/checks` also list `zotero_readers`.
@@ -112,7 +116,8 @@ On live data at 2026-11-04: five checks `ok`, none failing; `one-work-per-exact-
 `drift` with 41 citekeys (28 a work held in both libraries, 11 pairs of placeholder records, 2 pairs inside one library); `likely-missed-matches` `ok` with none, across the 72 unmatched books with an ISBN (the other 486 have none in Calibre).
 
 **`/worklist`** (built) is a LAN page over these results for what needs a person, with links to the fix and a
-dismissal with a reason. It isn't a queue of its own. The parser audit's records in quote-mcp aren't in it; step 2's
+dismissal with a reason. `/worklist?owner=<service>` lists only that owner's items; an owner with none
+is an empty list. It isn't a queue of its own. The parser audit's records in quote-mcp aren't in it; step 2's
 quote feed would bring them in.
 
 ## Checks after a deploy
