@@ -3,7 +3,7 @@ import type { JWTVerifyGetKey } from "jose";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { MAX_CITEKEYS, bibliography } from "./bibliography.js";
-import { checkResults, checkSummary, zoteroReads } from "./checks.js";
+import { checkResults, checkSummary, citekeyAliasesJson, zoteroReads } from "./checks.js";
 import type { DB } from "./db.js";
 import { AccessError, authorizeRequest, requestAccessConfig, type RequestAccessConfig } from "./http-access.js";
 import { VERSION, createServer } from "./mcp.js";
@@ -24,7 +24,7 @@ import { sendZoteroApi } from "./zotero-api.js";
  * POST /api/refresh, which refreshes now, so a service that just wrote to Zotero can see it here; and
  * GET /api/checks, the cross-service checks in full (src/checks.ts); GET /api/zotero/stats, each mirrored library
  * in numbers (src/stats.ts); /admin for maintenance (src/home.ts); and /worklist, what they found that needs a
- * person (src/worklist.ts).
+ * person (src/worklist.ts); GET /api/citekey-aliases, the tex.ids aliases Zotero items lack (src/checks.ts).
  */
 
 export interface ServeOptions {
@@ -68,7 +68,7 @@ export function serveHttp(db: DB, options: ServeOptions): Promise<http.Server> {
         }
         return void res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(url.pathname === "/admin" ? await adminPage(db) : await homePage(db, process.env, url.searchParams, via === "lan"));
       }
-      if (url.pathname.startsWith("/zotero/") || url.pathname === "/api/refresh" || url.pathname === "/api/checks" || url.pathname === "/api/zotero/stats" || url.pathname === "/api/bibliography" || url.pathname === "/api/worklist" || url.pathname === "/worklist" || url.pathname.startsWith("/worklist/")) {
+      if (url.pathname.startsWith("/zotero/") || url.pathname === "/api/refresh" || url.pathname === "/api/checks" || url.pathname === "/api/zotero/stats" || url.pathname === "/api/bibliography" || url.pathname === "/api/worklist" || url.pathname === "/api/citekey-aliases" || url.pathname === "/worklist" || url.pathname.startsWith("/worklist/")) {
         if (via !== "lan") return void res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "Not found." }));
         if (url.pathname === "/api/refresh") return await refreshNow(db, options.refresher, req, res);
         if (url.pathname === "/api/checks") return sendChecks(db, req, res, url);
@@ -78,6 +78,11 @@ export function serveHttp(db: DB, options: ServeOptions): Promise<http.Server> {
           return void res.writeHead(200, json).end(JSON.stringify(zoteroStats(db)));
         }
         if (url.pathname === "/api/bibliography") return sendBibliography(db, req, res, url);
+        if (url.pathname === "/api/citekey-aliases") {
+          const json = { "content-type": "application/json", "cache-control": "no-store" };
+          if (req.method !== "GET") return void res.writeHead(405, { ...json, allow: "GET" }).end(JSON.stringify({ error: "GET the aliases." }));
+          return void res.writeHead(200, json).end(JSON.stringify(citekeyAliasesJson(db)));
+        }
         if (url.pathname === "/api/worklist" || url.pathname === "/worklist" || url.pathname === "/worklist/dismiss" || url.pathname === "/worklist/restore") return await sendWorklist(db, req, res, url);
         if (url.pathname.startsWith("/worklist/")) return void res.writeHead(404).end();
         return sendZoteroApi(db, req, res, url);

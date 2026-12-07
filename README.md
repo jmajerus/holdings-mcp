@@ -97,7 +97,10 @@ anything ([docs/cross-service-checks.md](docs/cross-service-checks.md)). `/healt
 to where each fix happens: anything failing, likely missed matches, and a citekey clash inside one library. A
 citekey shared across two mirrored libraries is expected and left out. Fix an item at its source and it leaves at the
 next refresh. To accept one, dismiss it with a reason, kept in the store; different wording brings it back, as does
-its returning after it went away. To check who reads the Zotero mirror, list them:
+its returning after it went away. `GET /api/citekey-aliases` on the LAN lists, for zotero-mcp's alias job,
+the citekeys items had that their Extra's `tex.ids` lacks (the `citekey-aliases` check's findings, less any
+dismissed): `{ version, generated_at, result, count, findings: [{ kind: "missing-alias", library, item_key, alias,
+current_key, recorded_at, work }] }`. To check who reads the Zotero mirror, list them:
 
 ```bash
 HOLDINGS_ZOTERO_READERS=corpus-mcp=192.168.1.179:300,quote-mcp=192.168.1.210:1800   # name=address:seconds it syncs every

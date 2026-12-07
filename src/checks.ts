@@ -34,6 +34,41 @@ interface Check {
   applies?(env: NodeJS.ProcessEnv): boolean;
 }
 
+export interface MissingAlias { work: string; library: string; key: string; alias: string; citekey: string | null; recorded_at: string }
+
+/**
+ * Citekeys a Zotero work had (recorded in former_keys when they changed) that its item's tex.ids lacks: the
+ * citekey-aliases check's second kind, and GET /api/citekey-aliases. Only real keys get here: former_keys takes
+ * a work's citekeys, never a key corpus-mcp only proposed. A key some work holds now as its citekey or as a
+ * tex.ids alias is left out: adding it would point it two ways, which a person decides.
+ */
+export function formerCitekeysOutsideExtra(db: DB): MissingAlias[] {
+  const rows = db.prepare(`SELECT f.key, f.work_key, f.at, w.citekey FROM former_keys f JOIN works w ON w.key = f.work_key AND w.kind = 'zotero'
+    WHERE f.key NOT LIKE 'calibre:%' AND f.key NOT LIKE 'quote:%'
+      AND NOT EXISTS (SELECT 1 FROM work_keys k WHERE k.key = f.key AND k.kind IN ('citekey', 'alias'))
+    ORDER BY f.key`).all() as { key: string; work_key: string; at: string; citekey: string | null }[];
+  return rows.map((r) => {
+    const at = r.work_key.lastIndexOf("/");
+    return { work: r.work_key, library: r.work_key.slice("zotero:".length, at), key: r.work_key.slice(at + 1), alias: r.key, citekey: r.citekey, recorded_at: r.at };
+  });
+}
+
+/**
+ * GET /api/citekey-aliases: what zotero-mcp's alias job writes (with the user's standing approval), the tex.ids
+ * aliases items lack, less any a person dismissed on /worklist. holdings only reports; after writing, POST
+ * /api/refresh and the finding leaves. Aliases another work holds are findings for a person, never listed here.
+ */
+export function citekeyAliasesJson(db: DB) {
+  const dismissed = new Set(db.prepare("SELECT ref FROM check_dismissals WHERE check_name = 'citekey-aliases'").pluck().all() as string[]);
+  const missing = formerCitekeysOutsideExtra(db).filter((m) => !dismissed.has(`citekey:${m.alias}`));
+  const checked = db.prepare("SELECT result, at FROM checks WHERE name = 'citekey-aliases'").get() as { result: string; at: string } | undefined;
+  // library is the Zotero API's own path prefix (users/827407, groups/61098), as in zotero:<library>/<item key>.
+  return {
+    version: 1, generated_at: checked?.at ?? null, result: checked?.result ?? null, count: missing.length,
+    findings: missing.map((m) => ({ kind: "missing-alias", library: m.library, item_key: m.key, alias: m.alias, current_key: m.citekey, recorded_at: m.recorded_at, work: m.work })),
+  };
+}
+
 const zoteroFeeds = (db: DB) => (db.prepare("SELECT name FROM feeds WHERE name LIKE 'zotero:%' ORDER BY name").pluck().all() as string[]);
 
 /** Why an item a feed names isn't a work, or null when it is one. */
@@ -118,13 +153,10 @@ export const CHECKS: Check[] = [
       const taken = db.prepare(`SELECT a.key, a.work_key, group_concat(DISTINCT c.work_key) AS holders FROM work_keys a
         JOIN work_keys c ON c.key = a.key AND c.kind = 'citekey' AND c.work_key != a.work_key
         WHERE a.kind = 'alias' GROUP BY a.key, a.work_key ORDER BY a.key`).all() as { key: string; work_key: string; holders: string }[];
-      const unrecorded = db.prepare(`SELECT f.key, f.work_key, w.citekey FROM former_keys f JOIN works w ON w.key = f.work_key AND w.kind = 'zotero'
-        WHERE f.key NOT LIKE 'calibre:%' AND f.key NOT LIKE 'quote:%'
-          AND NOT EXISTS (SELECT 1 FROM work_keys k WHERE k.key = f.key AND (k.kind = 'citekey' OR (k.kind = 'alias' AND k.work_key = f.work_key)))
-        ORDER BY f.key`).all() as { key: string; work_key: string; citekey: string | null }[];
+      const unrecorded = formerCitekeysOutsideExtra(db);
       const findings = new Map<string, Finding>();
       for (const r of taken) findings.set(`citekey:${r.key}`, { ref: `citekey:${r.key}`, detail: `${r.work_key} lists ${r.key} in tex.ids, but it is ${r.holders}'s citekey now; take it out of tex.ids, or give that item another key.`, severity: "drift", allowanceMs: null });
-      for (const r of unrecorded) if (!findings.has(`citekey:${r.key}`)) findings.set(`citekey:${r.key}`, { ref: `citekey:${r.key}`, detail: `${r.work_key} was cited as ${r.key} before its key became ${r.citekey ?? "(none)"}; add ${r.key} to the item's Extra as "tex.ids: ${r.key}" so a build from an exported .bib still finds it.`, severity: "drift", allowanceMs: null });
+      for (const r of unrecorded) if (!findings.has(`citekey:${r.alias}`)) findings.set(`citekey:${r.alias}`, { ref: `citekey:${r.alias}`, detail: `${r.work} was cited as ${r.alias} before its key became ${r.citekey ?? "(none)"}; add ${r.alias} to the item's Extra as "tex.ids: ${r.alias}" so a build from an exported .bib still finds it.`, severity: "drift", allowanceMs: null });
       return [...findings.values()];
     },
   },
