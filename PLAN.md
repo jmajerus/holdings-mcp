@@ -101,6 +101,10 @@ A work can be found by any key it has, and every response gives all of them:
 When an unfiled work is filed in Zotero and matched, its work key changes
 from `calibre:…` or `quote:…` to `zotero:…`. The old key goes to
 `former_keys` and keeps resolving, as terminology-mcp keeps former slugs.
+A citekey that changes (in Zotero, or re-pinned in corpus-mcp) is recorded
+there too, so drafts that cite the old one keep resolving everywhere,
+`bibliography` included. A key some work has now always wins over a former
+one, so a citekey that's reused names its new work.
 A Calibre book and a quote-mcp work that are both unfiled aren't joined on
 title guesses; filing the book in Zotero joins them.
 

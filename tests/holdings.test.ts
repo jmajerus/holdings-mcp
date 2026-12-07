@@ -11,6 +11,7 @@ import { ToolError, findWork, getWork, holdingsStatus } from "../src/queries.js"
 import { refresh } from "../src/refresh.js";
 import { forgetUnlistedLibraries } from "../src/sync.js";
 import { serveHttp } from "../src/server.js";
+import { bibliography } from "../src/bibliography.js";
 import { isbn13, isbnsOf, rebuildWorks } from "../src/works.js";
 
 const LIB = "users/827407";
@@ -18,7 +19,7 @@ const BOOK_UUID = "f2b79da7-0000-4000-8000-000000000001";
 const LOOSE_UUID = "f2b79da7-0000-4000-8000-000000000002";
 
 function addItem(db: DB, key: string, data: Record<string, unknown>, parent: string | null = null) {
-  db.prepare("INSERT INTO zotero_items (library, key, version, item_type, parent_key, deleted, data) VALUES (?, ?, 1, ?, ?, 0, ?)")
+  db.prepare("INSERT OR REPLACE INTO zotero_items (library, key, version, item_type, parent_key, deleted, data) VALUES (?, ?, 1, ?, ?, 0, ?)")
     .run(LIB, key, data.itemType, parent, JSON.stringify(data));
 }
 
@@ -189,6 +190,30 @@ describe("works", () => {
     expect(shelf.key).toBe(`zotero:${LIB}/SHEL1987`);
     expect(shelf.keys.former_keys).toEqual(["quote:417"]);
     expect(shelf.holdings.quotes.quotes).toBe(4);
+  });
+  it("keeps an old citekey resolving after it changes, until another work takes it", async () => {
+    addItem(db, "MEAD2008", { itemType: "book", title: "Thinking in Systems", date: "2008", citationKey: "meadows2008thinking" });
+    await refresh(db, { zotero: [], env, force: true });
+    addItem(db, "MEAD2008", { itemType: "book", title: "Thinking in Systems", date: "2008", citationKey: "meadows2008systems" });
+    await refresh(db, { zotero: [], env, force: true });
+    const mead = getWork(db, "meadows2008thinking") as Record<string, any>;
+    expect(mead.key).toBe(`zotero:${LIB}/MEAD2008`);
+    expect(mead.citekey).toBe("meadows2008systems");
+    expect(mead.keys.former_keys).toEqual(["meadows2008thinking"]);
+    expect(bibliography(db, ["meadows2008thinking"]).items.map((i) => i.id)).toEqual(["meadows2008thinking"]);
+
+    // Another item takes the old key: it names that item now, and the former key stays dormant.
+    addItem(db, "OTHR2008", { itemType: "book", title: "Another Book", date: "2008", citationKey: "meadows2008thinking" });
+    await refresh(db, { zotero: [], env, force: true });
+    expect((getWork(db, "meadows2008thinking") as Record<string, any>).key).toBe(`zotero:${LIB}/OTHR2008`);
+
+    // The key comes back to its first item: its own key again, not a former one.
+    db.prepare("DELETE FROM zotero_items WHERE key = 'OTHR2008'").run();
+    addItem(db, "MEAD2008", { itemType: "book", title: "Thinking in Systems", date: "2008", citationKey: "meadows2008thinking" });
+    await refresh(db, { zotero: [], env, force: true });
+    const back = getWork(db, "meadows2008thinking") as Record<string, any>;
+    expect(back.citekey).toBe("meadows2008thinking");
+    expect(back.keys.former_keys).toEqual(["meadows2008systems"]);
   });
 });
 

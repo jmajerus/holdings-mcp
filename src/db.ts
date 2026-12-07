@@ -13,8 +13,8 @@ import Database from "better-sqlite3";
  *   read /zotero; all of them refill themselves after a restore, though a finding's first_seen starts over;
  * - check_dismissals records findings a person judged acceptable, with their reason (src/worklist.ts). Like
  *   former_keys, it can't be rebuilt from the sources;
- * - former_keys records interim keys (calibre:…, quote:…) whose work was later filed in Zotero, so they keep
- *   resolving. It can't be rebuilt from the sources, so back it up with the rest.
+ * - former_keys records interim keys (calibre:…, quote:…) whose work was later filed in Zotero, and citekeys a
+ *   work no longer has, so they keep resolving. It can't be rebuilt from the sources, so back it up with the rest.
  */
 
 export type DB = Database.Database;

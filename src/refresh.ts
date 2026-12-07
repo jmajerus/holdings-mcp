@@ -55,6 +55,7 @@ export async function refresh(db: DB, options: RefreshOptions): Promise<{ change
   setMeta(db, "last_refresh", now());
   const r = changed ? rebuildWorks(db) : null;
   if (r?.retired.length) log(`Filed since the last refresh: ${r.retired.join(", ")}.\n`);
+  if (r?.recited.length) log(`Citekeys changed (the old ones keep resolving): ${r.recited.join(", ")}.\n`);
   // Every refresh, changed or not: drift ages, feeds go stale, and readers stop reading without anything changing here.
   runChecks(db, options.env);
   return r ? { changed, works: r.works, retired: r.retired } : { changed };

@@ -9,7 +9,8 @@ import { type BookEntry, type CountEntry, type PaperEntry, snapshot } from "./fe
  * UUID quote-mcp records when a quote is saved from a book.
  *
  * An interim key that stops being a work's key (its book or work was filed and matched) is recorded in
- * former_keys with the work it now belongs to, so it keeps resolving.
+ * former_keys with the work it now belongs to, so it keeps resolving. So is a citekey its work no longer has
+ * (changed in Zotero, or re-pinned in corpus-mcp), unless another work has taken it.
  */
 
 /** Zotero item types that are parts of a work, never works. */
@@ -76,6 +77,8 @@ export interface RebuildResult {
   works: number;
   /** Interim keys newly recorded as former keys. */
   retired: string[];
+  /** Citekeys a work no longer has, newly recorded as former keys ("old → new"). */
+  recited: string[];
 }
 
 export function rebuildWorks(db: DB): RebuildResult {
@@ -192,8 +195,10 @@ export function rebuildWorks(db: DB): RebuildResult {
   }
 
   const retired: string[] = [];
+  const recited: string[] = [];
   db.transaction(() => {
     const before = (db.prepare("SELECT key FROM works WHERE kind != 'zotero'").all() as { key: string }[]).map((r) => r.key);
+    const citekeysBefore = db.prepare("SELECT key, work_key FROM work_keys WHERE kind = 'citekey'").all() as { key: string; work_key: string }[];
     db.exec("DELETE FROM works_fts; DELETE FROM holdings; DELETE FROM work_keys; DELETE FROM works;");
     const insertWork = db.prepare(`INSERT INTO works (key, kind, item_type, title, creators, year, citekey, isbns, blockers, candidates)
       VALUES (@key, @kind, @item_type, @title, @creators, @year, @citekey, @isbns, @blockers, @candidates)`);
@@ -220,9 +225,20 @@ export function rebuildWorks(db: DB): RebuildResult {
         retired.push(key);
       }
     }
+    // A citekey that changed (in Zotero, or a re-pinned key) stays with its work, so drafts that cite it keep
+    // resolving; unless some work holds it now, which wins. One that comes back is its work's own key again.
+    const current = db.prepare("SELECT 1 FROM work_keys WHERE key = ? AND kind != 'proposed'");
+    const unretire = db.prepare("DELETE FROM former_keys WHERE key = ? AND work_key = ?");
+    for (const old of citekeysBefore) {
+      if (!works.has(old.work_key)) continue;
+      if (current.get(old.key)) continue;
+      record.run(old.key, old.work_key, at);
+      recited.push(`${old.key} → ${works.get(old.work_key)?.citekey ?? "(none)"}`);
+    }
+    for (const w of works.values()) if (w.citekey) unretire.run(w.citekey, w.key);
     // Former keys keep resolving, for as long as the work they moved to exists.
     db.exec("INSERT OR IGNORE INTO work_keys (key, work_key, kind) SELECT f.key, f.work_key, 'former' FROM former_keys f JOIN works w ON w.key = f.work_key");
     setMeta(db, "works_version", String(WORKS_VERSION));
   })();
-  return { works: works.size, retired };
+  return { works: works.size, retired, recited };
 }

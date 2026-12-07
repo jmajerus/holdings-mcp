@@ -121,7 +121,11 @@ function keyForms(key: string): string[] {
 
 function resolve(db: DB, key: string): WorkRow[] {
   const forms = keyForms(key);
-  return db.prepare(`SELECT DISTINCT w.* FROM works w JOIN work_keys k ON k.work_key = w.key WHERE k.kind != 'proposed' AND k.key IN (${forms.map(() => "?").join(", ")}) ORDER BY w.key`).all(...forms) as WorkRow[];
+  // A work's current key wins over a key another work had before (a citekey since reused).
+  const rows = db.prepare(`SELECT w.*, MIN(k.kind = 'former') AS only_former FROM works w JOIN work_keys k ON k.work_key = w.key
+    WHERE k.kind != 'proposed' AND k.key IN (${forms.map(() => "?").join(", ")}) GROUP BY w.key ORDER BY w.key`).all(...forms) as (WorkRow & { only_former: number })[];
+  const kept = rows.some((r) => !r.only_former) ? rows.filter((r) => !r.only_former) : rows;
+  return kept.map(({ only_former: _, ...row }) => row);
 }
 
 export function getWork(db: DB, key: string) {

@@ -133,8 +133,9 @@ export function bibliography(db: DB, citekeys: string[], keys: string[] = []): B
     const citekey = raw.trim().replace(/^@/, "");
     if (!citekey || seen.has(citekey.toLowerCase())) continue;
     seen.add(citekey.toLowerCase());
-    // A work's own citekey first; a key corpus-mcp only proposes for an unfiled book when nothing has it.
+    // A work's own citekey first, then one it had before; a key corpus-mcp only proposes for an unfiled book when nothing has it.
     let found = works.all(citekey, "citekey") as { key: string; kind: string }[];
+    if (!found.length) found = works.all(citekey, "former") as { key: string; kind: string }[];
     if (!found.length) found = works.all(citekey, "proposed") as { key: string; kind: string }[];
     if (!found.length) { out.missing.push(citekey); continue; }
     if (found.length > 1) { out.ambiguous.push({ citekey, candidates: found.map((w) => w.key) }); continue; }
