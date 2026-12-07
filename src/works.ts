@@ -44,6 +44,15 @@ export function citekeyOf(data: ZoteroData): string | null {
   return /^Citation Key:\s*(\S+)/m.exec(String(data.extra ?? ""))?.[1] ?? null;
 }
 
+/**
+ * Better BibTeX's aliases: the keys on Extra's "tex.ids:" lines, which it exports as BibLaTeX ids = {…}. Whoever
+ * changes a citekey adds the old one there (the suite's rule), so a manuscript citing it still builds.
+ */
+export function aliasesOf(data: ZoteroData): string[] {
+  const lines = [...String(data.extra ?? "").matchAll(/^tex\.ids:\s*(.*)$/gim)].map((m) => m[1]);
+  return [...new Set(lines.flatMap((line) => line.split(/[\s,]+/)).map((k) => k.replace(/^@/, "")).filter(Boolean))];
+}
+
 /** Authors as people read them; editors when there are no authors, then anyone credited. */
 export function creatorsOf(data: ZoteroData): string[] {
   const all = data.creators ?? [];
@@ -106,6 +115,7 @@ export function rebuildWorks(db: DB): RebuildResult {
       creators: creatorsOf(data), year: yearOf(data.date), citekey: citekeyOf(data), isbns: isbnsOf(data.ISBN), blockers: [], candidates: [],
     });
     alias(item.key, key, "item");
+    for (const old of aliasesOf(data)) if (old.toLowerCase() !== citekeyOf(data)?.toLowerCase()) alias(old, key, "alias");
   }
   // Attachments are file holdings of their parent: a PDF or EPUB filed in Zotero.
   for (const item of items) {

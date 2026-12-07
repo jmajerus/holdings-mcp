@@ -217,6 +217,20 @@ describe("works", () => {
   });
 });
 
+describe("tex.ids aliases", () => {
+  it("resolve their item everywhere, but a current citekey wins", async () => {
+    addItem(db, "MEAD2008", { itemType: "book", title: "Thinking in Systems", date: "2008", citationKey: "meadows2008systems", extra: "tex.ids: meadows2008thinking" });
+    await refresh(db, { zotero: [], env, force: true });
+    const mead = getWork(db, "@meadows2008thinking") as Record<string, any>;
+    expect(mead.key).toBe(`zotero:${LIB}/MEAD2008`);
+    expect(mead.keys.aliases).toEqual(["meadows2008thinking"]);
+    expect(bibliography(db, ["meadows2008thinking"]).items.map((i) => i.id)).toEqual(["meadows2008thinking"]);
+    addItem(db, "OTHR2008", { itemType: "book", title: "Another Book", date: "2008", citationKey: "meadows2008thinking" });
+    await refresh(db, { zotero: [], env, force: true });
+    expect((getWork(db, "meadows2008thinking") as Record<string, any>).key).toBe(`zotero:${LIB}/OTHR2008`);
+  });
+});
+
 describe("find_work", () => {
   it("finds by words, ranks title matches first, and filters by holdings", () => {
     const r = findWork(db, { query: "victory" });

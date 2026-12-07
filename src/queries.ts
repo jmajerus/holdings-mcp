@@ -42,12 +42,14 @@ const year = (y: string | null) => (y && /^\d+$/.test(y) ? Number(y) : y);
 function describe(db: DB, row: WorkRow, full = false) {
   // A former key can also still be an alias (a filed book's calibre:<uuid>), so it's listed by the table that records it.
   const former = (db.prepare("SELECT key FROM former_keys WHERE work_key = ? ORDER BY key").all(row.key) as { key: string }[]).map((r) => r.key);
-  const keyRows = (db.prepare("SELECT key, kind FROM work_keys WHERE work_key = ? AND kind NOT IN ('work', 'former', 'proposed') ORDER BY kind, key").all(row.key) as { key: string; kind: string }[])
+  const keyRows = (db.prepare("SELECT key, kind FROM work_keys WHERE work_key = ? AND kind NOT IN ('work', 'former', 'proposed', 'alias') ORDER BY kind, key").all(row.key) as { key: string; kind: string }[])
     .filter((k) => !former.includes(k.key));
   const keysOf = (kind: string) => keyRows.filter((k) => k.kind === kind).map((k) => k.key);
   const keys: Record<string, string | string[]> = {};
   if (row.kind === "zotero") keys.item = keysOf("item")[0];
   if (former.length) keys.former_keys = former;
+  const aliases = (db.prepare("SELECT key FROM work_keys WHERE work_key = ? AND kind = 'alias' ORDER BY key").pluck().all(row.key) as string[]);
+  if (aliases.length) keys.aliases = aliases;
   for (const [kind, name] of [["book", "book_ids"], ["calibre", "calibre"], ["quote", "quote"], ["isbn", "isbn"]] as const) {
     const some = keysOf(kind);
     if (some.length) keys[name] = some;
@@ -121,8 +123,8 @@ function keyForms(key: string): string[] {
 
 function resolve(db: DB, key: string): WorkRow[] {
   const forms = keyForms(key);
-  // A work's current key wins over a key another work had before (a citekey since reused).
-  const rows = db.prepare(`SELECT w.*, MIN(k.kind = 'former') AS only_former FROM works w JOIN work_keys k ON k.work_key = w.key
+  // A work's current key wins over a key another work had before (a former key or a tex.ids alias, since reused).
+  const rows = db.prepare(`SELECT w.*, MIN(k.kind IN ('former', 'alias')) AS only_former FROM works w JOIN work_keys k ON k.work_key = w.key
     WHERE k.kind != 'proposed' AND k.key IN (${forms.map(() => "?").join(", ")}) GROUP BY w.key ORDER BY w.key`).all(...forms) as (WorkRow & { only_former: number })[];
   const kept = rows.some((r) => !r.only_former) ? rows.filter((r) => !r.only_former) : rows;
   return kept.map(({ only_former: _, ...row }) => row);

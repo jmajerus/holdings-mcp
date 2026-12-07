@@ -51,7 +51,7 @@ describe("correct data", () => {
     item("AAAA0001", { ISBN: "9781098151330", citationKey: "one2001" });
     item("AAAA0002", { ISBN: "9781098151330", citationKey: "two2002" });
     run([book("main:1", { zotero: { library: LIB, key: "AAAA0001" }, isbns: ["9781098151330"], citekey: "one2001" })], [quoted(1, { zotero: { library: LIB, key: "AAAA0002" } })]);
-    expect(checkSummary(db)).toEqual({ ok: 6, drift: 0, fail: 0, skipped: 0, failing: [] });
+    expect(checkSummary(db)).toEqual({ ok: 7, drift: 0, fail: 0, skipped: 0, failing: [] });
   });
 });
 
@@ -115,6 +115,36 @@ describe("one-work-per-exact-key", () => {
     runChecks(db, {}, start + 1000 * HOUR);
     expect(result("one-work-per-exact-key")).toMatchObject({ result: "drift", count: 1 });
     expect(result("one-work-per-exact-key").examples[0].ref).toBe("citekey:same2001");
+  });
+});
+
+describe("citekey-aliases", () => {
+  const findings = () => result("citekey-aliases");
+  it("passes an alias kept in tex.ids, which resolves its item", () => {
+    item("AAAA0001", { citationKey: "new2001", extra: "tex.ids: old2001, @older2001\nOther: x" });
+    run([], []);
+    expect(findings()).toMatchObject({ result: "ok", count: 0 });
+    expect(db.prepare("SELECT key FROM work_keys WHERE kind = 'alias' ORDER BY key").pluck().all()).toEqual(["old2001", "older2001"]);
+  });
+
+  it("reports an alias that is another item's citekey now", () => {
+    item("AAAA0001", { citationKey: "new2001", extra: "tex.ids: old2001" });
+    item("AAAA0002", { citationKey: "old2001" });
+    run([], []);
+    expect(findings()).toMatchObject({ result: "drift", count: 1, owners: { "zotero-mcp": 1 }, waiting: { "zotero-mcp": 1 } });
+    expect(findings().examples[0].detail).toContain(`zotero:${LIB}/AAAA0002`);
+  });
+
+  it("reports a changed citekey holdings kept that the item's tex.ids lacks, until it's added", () => {
+    item("AAAA0001", { citationKey: "old2001" });
+    run([], []);
+    db.prepare("UPDATE zotero_items SET data = ? WHERE key = 'AAAA0001'").run(JSON.stringify({ itemType: "book", title: "A", citationKey: "new2001" }));
+    run([], []);
+    expect(findings()).toMatchObject({ result: "drift", count: 1 });
+    expect(findings().examples[0]).toMatchObject({ ref: "citekey:old2001" });
+    db.prepare("UPDATE zotero_items SET data = ? WHERE key = 'AAAA0001'").run(JSON.stringify({ itemType: "book", title: "A", citationKey: "new2001", extra: "tex.ids: old2001" }));
+    run([], []);
+    expect(findings()).toMatchObject({ result: "ok", count: 0 });
   });
 });
 
@@ -207,7 +237,7 @@ describe("zotero-readers-in-step", () => {
     expect(() => zoteroReaders({ HOLDINGS_ZOTERO_READERS: "quote-mcp" })).toThrow(/name=address:seconds/);
     run([], [], { HOLDINGS_ZOTERO_READERS: "quote-mcp" });
     expect(result("zotero-readers-in-step")).toMatchObject({ result: "skipped", reason: expect.stringMatching(/name=address:seconds/) });
-    expect(checkSummary(db)).toMatchObject({ ok: 5, skipped: 1 });
+    expect(checkSummary(db)).toMatchObject({ ok: 6, skipped: 1 });
   });
 });
 

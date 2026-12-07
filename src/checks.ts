@@ -109,6 +109,26 @@ export const CHECKS: Check[] = [
     ],
   },
   {
+    // The suite's rule: whoever changes a citekey keeps the old one in the item's Extra as "tex.ids:", so a
+    // build that reads only an exported .bib still finds it. Both kinds wait for a person, in Zotero.
+    name: "citekey-aliases",
+    fix: "Zotero (the item's Extra)",
+    feeds: (db) => zoteroFeeds(db),
+    run: (db) => {
+      const taken = db.prepare(`SELECT a.key, a.work_key, group_concat(DISTINCT c.work_key) AS holders FROM work_keys a
+        JOIN work_keys c ON c.key = a.key AND c.kind = 'citekey' AND c.work_key != a.work_key
+        WHERE a.kind = 'alias' GROUP BY a.key, a.work_key ORDER BY a.key`).all() as { key: string; work_key: string; holders: string }[];
+      const unrecorded = db.prepare(`SELECT f.key, f.work_key, w.citekey FROM former_keys f JOIN works w ON w.key = f.work_key AND w.kind = 'zotero'
+        WHERE f.key NOT LIKE 'calibre:%' AND f.key NOT LIKE 'quote:%'
+          AND NOT EXISTS (SELECT 1 FROM work_keys k WHERE k.key = f.key AND (k.kind = 'citekey' OR (k.kind = 'alias' AND k.work_key = f.work_key)))
+        ORDER BY f.key`).all() as { key: string; work_key: string; citekey: string | null }[];
+      const findings = new Map<string, Finding>();
+      for (const r of taken) findings.set(`citekey:${r.key}`, { ref: `citekey:${r.key}`, detail: `${r.work_key} lists ${r.key} in tex.ids, but it is ${r.holders}'s citekey now; take it out of tex.ids, or give that item another key.`, severity: "drift", allowanceMs: null });
+      for (const r of unrecorded) if (!findings.has(`citekey:${r.key}`)) findings.set(`citekey:${r.key}`, { ref: `citekey:${r.key}`, detail: `${r.work_key} was cited as ${r.key} before its key became ${r.citekey ?? "(none)"}; add ${r.key} to the item's Extra as "tex.ids: ${r.key}" so a build from an exported .bib still finds it.`, severity: "drift", allowanceMs: null });
+      return [...findings.values()];
+    },
+  },
+  {
     name: "filed-but-unmatched",
     fix: "corpus-mcp",
     feeds: (db) => ["books", ...zoteroFeeds(db)],
@@ -176,6 +196,7 @@ export function ownerOf(check: string, ref: string, detail: string): string {
     // A citekey a Calibre book also has came from corpus-mcp (pinned or proposed); two items' clash is fixed in Zotero.
     case "one-work-per-exact-key": return !ref.startsWith("citekey:") ? "holdings-mcp" : /\bcalibre:|\bmain:/.test(detail) ? "corpus-mcp" : "zotero-mcp";
     case "filed-but-unmatched": case "likely-missed-matches": return "corpus-mcp";
+    case "citekey-aliases": return "zotero-mcp";
     case "zotero-readers-in-step": return ref;
     default: return "holdings-mcp";
   }

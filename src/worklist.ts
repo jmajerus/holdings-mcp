@@ -15,6 +15,7 @@ const LABELS: Record<string, string> = {
   "papers-are-works": "papers-mcp lists an item that isn't a work",
   "one-quote-work-per-item": "Two quote-mcp works name one item",
   "one-work-per-exact-key": "One key names two works",
+  "citekey-aliases": "A citekey alias (tex.ids) is missing or taken",
   "filed-but-unmatched": "Filed in Zotero, not matched in corpus-mcp",
   "likely-missed-matches": "Unfiled book shares or prints an ISBN of a Zotero item",
 };

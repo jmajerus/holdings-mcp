@@ -105,6 +105,14 @@ A citekey that changes (in Zotero, or re-pinned in corpus-mcp) is recorded
 there too, so drafts that cite the old one keep resolving everywhere,
 `bibliography` included. A key some work has now always wins over a former
 one, so a citekey that's reused names its new work.
+
+The suite's rule for a citekey change: whoever makes it adds the old key to
+the item's Extra as `tex.ids: old, …` in the same step, keeping any aliases
+already there. Better BibTeX exports that as BibLaTeX `ids`, which Pandoc
+resolves, so a book build that reads only `references.bib` still finds the
+old key. holdings reads those aliases from the mirror as keys of the work
+(ranked like former keys), and the `citekey-aliases` check reports a changed
+key that missed the rule, and an alias another work has taken.
 A Calibre book and a quote-mcp work that are both unfiled aren't joined on
 title guesses; filing the book in Zotero joins them.
 
