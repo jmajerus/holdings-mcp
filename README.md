@@ -1,13 +1,16 @@
 # holdings-mcp
 
 What do I have, and in what form? One lookup over every work, whatever the medium: an item filed in Zotero,
-a Calibre book with or without text, a paper book with quotes in quote-mcp. Each work is keyed the way every
+a Calibre book with or without text, an article or web page in readings-mcp, a paper book with quotes in quote-mcp. Each work is keyed the way every
 other authoring service keys it (the Zotero item, its citekey) and says what can be done with it next: read
 its text, find its quotes and notes, cite it.
 
 It keeps a mirror of the Zotero libraries listed in `HOLDINGS_ZOTERO_LIBRARIES` (a library taken off the list is
-dropped from the mirror at the next refresh) and polls three feeds: corpus-mcp's books, quote-mcp's quote
-counts, and papers-mcp's indexed papers (Zotero items whose PDFs it can search, listed as their text holding). It writes to none of them, and its MCP tools are read-only. [PLAN.md](PLAN.md) is the plan of record.
+dropped from the mirror at the next refresh) and polls four feeds: corpus-mcp's books, quote-mcp's quote
+counts, papers-mcp's indexed papers (Zotero items whose PDFs it can search, listed as their text holding), and
+readings-mcp's indexed readings (`HOLDINGS_READINGS_URL`). A reading of a Zotero item is a text holding of it; a
+scanned excerpt of a shelf book is a text holding of the book, marked `coverage: "excerpt"` with its
+`excerpt_range`; a reading not yet filed is a work of its own, `reading:<uuid>`, which keeps resolving once it is. It writes to none of them, and its MCP tools are read-only. [PLAN.md](PLAN.md) is the plan of record.
 
 corpus-mcp and quote-mcp read Zotero through it, so only holdings-mcp syncs with zotero.org (see
 [Zotero through holdings-mcp](#zotero-through-holdings-mcp)). Writes to Zotero go through zotero-mcp.
@@ -73,7 +76,7 @@ corpus-mcp and quote-mcp sync with, from its mirror, notes included:
 | `/admin` | Library maintenance: worklist access, complete formatted health and check responses (including deployment metadata, finding timestamps, source snapshots, and Zotero readers), feed freshness, and live service links. Addresses can be overridden with `HOLDINGS_LINKS` |
 | `/worklist` | The page below: what the checks found that needs a person; `?owner=<service>` for one owner's |
 | `GET /api/worklist` | The same as JSON, uncapped: `{ owner, count, worklist, items: [{ check, label, owner, severity, ref, detail, fix, first_seen, target? }] }`; `?owner=` as above |
-| `GET /api/bibliography?citekeys=a,b` | A bibliography for the citekeys a document cites (500 at most; `keys=zotero:<library>/<item key>` asks for an item by key instead, for one with no citekey, its `id` the key as asked), so a renderer needn't be handed a `.bib`: `items` (CSL JSON from the mirror, each `id` the citekey), `unfiled` (Calibre books not in Zotero that have the citekey, pinned or only proposed, with the `book_id` to ask corpus-mcp's `/api/csl` about), `ambiguous` (a citekey two works share, with its candidates), and `missing` |
+| `GET /api/bibliography?citekeys=a,b` | A bibliography for the citekeys a document cites (500 at most; `keys=zotero:<library>/<item key>` asks for an item by key instead, for one with no citekey, its `id` the key as asked), so a renderer needn't be handed a `.bib`: `items` (CSL JSON from the mirror, each `id` the citekey), `unfiled` (Calibre books and readings not in Zotero that have the citekey, pinned or only proposed: a book with the `book_id` to ask corpus-mcp's `/api/csl` about, a reading with the `reading_uuid` to ask readings-mcp's `/api/csl?reading=reading:<uuid>` about), `ambiguous` (a citekey two works share, with its candidates), and `missing` |
 | `GET /api/checks` | The cross-service checks in full, and who last read `/zotero`; `since=<time>` limits findings to those first seen since then |
 | `GET /api/zotero/stats` | Each mirrored library in numbers, counts only: items (by type), notes, attachments, annotations, the trash, collections and saved searches, its version, and when it last synced. Items come from the mirror; collections and searches from Zotero's `Total-Results`, asked at a refresh that finds the library changed (the mirror doesn't keep them). authoring-ops-mcp shows them on zotero-mcp's page |
 

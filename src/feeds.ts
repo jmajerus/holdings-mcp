@@ -1,8 +1,8 @@
 import { type DB, now } from "./db.js";
 
 /**
- * The snapshot feeds holdings-mcp joins (PLAN.md, Feeds): corpus-mcp's books, quote-mcp's quote counts, and
- * papers-mcp's indexed papers.
+ * The snapshot feeds holdings-mcp joins (PLAN.md, Feeds): corpus-mcp's books, quote-mcp's quote counts,
+ * papers-mcp's indexed papers, and readings-mcp's indexed readings.
  * Each is polled with its last ETag; a 304 costs nothing. A snapshot that doesn't parse is an error and
  * the last good one is kept, so a bad deploy upstream never empties the works.
  */
@@ -34,6 +34,8 @@ export interface CountEntry {
   work_id?: number;
   /** The Calibre book an unmatched work's quotes were saved from (add_quote), so it joins that book's work. */
   calibre_uuid?: string | null;
+  /** The unfiled reading an unmatched work's quotes were saved from (lower-case bare UUID), so it joins that reading's work. */
+  reading_uuid?: string | null;
   /** Ids of quote-mcp works merged into this one when it was filed: their quote:<id> keys now name it. */
   former_work_ids?: number[];
   match?: "zotero" | "unmatched" | "ambiguous";
@@ -60,8 +62,41 @@ export interface PaperEntry {
   pdfs: { attachment: string; pages?: number | null; page_labels?: string | null }[];
 }
 
+/**
+ * readings-mcp's GET /api/holdings/readings: its active, indexed readings (articles, web pages, scans of a shelf
+ * book's chapter), each with the Zotero item it is (relation "same") or is part of ("excerpt_of"), or none.
+ */
+export interface ReadingEntry {
+  reading_uuid: string;
+  /** UUIDs this reading had before (merged duplicates): their reading:<uuid> keys name it too. */
+  former_uuids: string[];
+  title: string;
+  authors: string[];
+  has_text: boolean;
+  format: "pdf" | "html" | "md" | "epub" | "docx";
+  /** excerpt: only excerpt_range of the work is indexed. */
+  coverage: "full" | "excerpt";
+  zotero: { library: string; key: string; relation: "same" | "excerpt_of"; matched_by?: string } | null;
+  year?: number | string | null;
+  date?: string | null;
+  venue?: string | null;
+  url?: string | null;
+  item_type?: string | null;
+  excerpt_range?: string | null;
+  page_count?: number | null;
+  page_kind?: "page" | "location" | null;
+  label_source?: string | null;
+  citekey?: string | null;
+  citekey_source?: string | null;
+  proposed_citekey?: string | null;
+  doi?: string | null;
+  isbn?: string | null;
+  sha256?: string | null;
+  updated_at?: string | null;
+}
+
 export interface Feed {
-  name: "books" | "counts" | "papers";
+  name: "books" | "counts" | "papers" | "readings";
   /** The setting that holds its URL. */
   setting: string;
   path: string;
@@ -111,7 +146,7 @@ const bookFields = check(
 const countFields = check(
   { quotes: count, notes: count },
   { verified: count, work_id: id, former_work_ids: ids, match, zotero: zoteroRef, citekey: nullable(nonEmpty), candidates: texts,
-    title: text, authors: texts, year, calibre_uuid: nullable(nonEmpty) },
+    title: text, authors: texts, year, calibre_uuid: nullable(nonEmpty), reading_uuid: nullable(nonEmpty) },
 );
 
 const pdf: Rule = [(v) => isObject(v) && typeof v.attachment === "string" && v.attachment.length > 0
@@ -120,6 +155,18 @@ const paperFields = check(
   { zotero: [(v) => isObject(v) && typeof v.library === "string" && typeof v.key === "string", "{ library, key }"], has_text: flag,
     pdfs: [(v) => Array.isArray(v) && v.every((p) => pdf[0](p)), "a list of { attachment, pages }"] },
   { citekey: nullable(nonEmpty), title: text, year },
+);
+
+const oneOf = (...values: string[]): Rule => [(v) => values.includes(v as string), values.join(", ")];
+const readingRef: Rule = nullable([(v) => isObject(v) && typeof v.library === "string" && typeof v.key === "string"
+  && (v.relation === "same" || v.relation === "excerpt_of") && (v.matched_by === undefined || v.matched_by === null || typeof v.matched_by === "string"),
+  "{ library, key, relation: same or excerpt_of }"]);
+const readingFields = check(
+  { reading_uuid: nonEmpty, former_uuids: texts, title: text, authors: texts, has_text: flag, format: oneOf("pdf", "html", "md", "epub", "docx"),
+    coverage: oneOf("full", "excerpt"), zotero: readingRef },
+  { year, date: nullable(text), venue: nullable(text), url: nullable(text), item_type: nullable(text), excerpt_range: nullable(text), page_count: nullable(count),
+    page_kind: nullable(oneOf("page", "location")), label_source: nullable(text), citekey: nullable(nonEmpty), citekey_source: nullable(text),
+    proposed_citekey: nullable(nonEmpty), doi: nullable(text), isbn: nullable(text), sha256: nullable(text), updated_at: nullable(text) },
 );
 
 export const FEEDS: Feed[] = [
@@ -134,6 +181,10 @@ export const FEEDS: Feed[] = [
   {
     name: "papers", setting: "HOLDINGS_PAPERS_URL", path: "/api/holdings/papers",
     parse: (body) => entries(body, "papers", (e) => paperFields(e) ?? (e.has_text === true && !(e.pdfs as unknown[]).length ? "has_text with no pdfs" : null)),
+  },
+  {
+    name: "readings", setting: "HOLDINGS_READINGS_URL", path: "/api/holdings/readings",
+    parse: (body) => entries(body, "readings", readingFields),
   },
 ];
 

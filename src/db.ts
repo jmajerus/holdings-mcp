@@ -13,13 +13,20 @@ import Database from "better-sqlite3";
  *   read /zotero; all of them refill themselves after a restore, though a finding's first_seen starts over;
  * - check_dismissals records findings a person judged acceptable, with their reason (src/worklist.ts). Like
  *   former_keys, it can't be rebuilt from the sources;
- * - former_keys records interim keys (calibre:…, quote:…) whose work was later filed in Zotero, and citekeys a
+ * - former_keys records interim keys (calibre:…, quote:…, reading:…) whose work was later filed in Zotero, and citekeys a
  *   work no longer has, so they keep resolving. It can't be rebuilt from the sources, so back it up with the rest.
  */
 
 export type DB = Database.Database;
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
+
+const worksTable = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
+  key TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('zotero', 'calibre', 'quote', 'reading')),
+  item_type TEXT, title TEXT NOT NULL, creators TEXT NOT NULL DEFAULT '[]', year TEXT, citekey TEXT, isbns TEXT NOT NULL DEFAULT '[]',
+  -- What stands in the way of citing it (not_in_zotero, no_citekey, ambiguous_edition), and the candidate items of an ambiguous one.
+  blockers TEXT NOT NULL DEFAULT '[]', candidates TEXT NOT NULL DEFAULT '[]'
+);`;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -43,20 +50,16 @@ CREATE TABLE IF NOT EXISTS feeds (
   checked_at TEXT, ok_at TEXT, changed_at TEXT, error TEXT
 );
 
--- kind: zotero (a Zotero item), calibre (a Calibre book not filed in Zotero), quote (a quote-mcp work with no single match).
-CREATE TABLE IF NOT EXISTS works (
-  key TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('zotero', 'calibre', 'quote')),
-  item_type TEXT, title TEXT NOT NULL, creators TEXT NOT NULL DEFAULT '[]', year TEXT, citekey TEXT, isbns TEXT NOT NULL DEFAULT '[]',
-  -- What stands in the way of citing it (not_in_zotero, no_citekey, ambiguous_edition), and the candidate items of an ambiguous one.
-  blockers TEXT NOT NULL DEFAULT '[]', candidates TEXT NOT NULL DEFAULT '[]'
-);
--- Every key a work answers to, its own included: citekey, item key, book id, calibre:<uuid>, quote:<id>, former keys.
+-- kind: zotero (a Zotero item), calibre (a Calibre book not filed in Zotero), quote (a quote-mcp work with no single match),
+-- reading (a readings-mcp reading not filed in Zotero).
+${worksTable("works")}
+-- Every key a work answers to, its own included: citekey, item key, book id, calibre:<uuid>, quote:<id>, reading:<uuid>, former keys.
 CREATE TABLE IF NOT EXISTS work_keys (
   key TEXT NOT NULL COLLATE NOCASE, work_key TEXT NOT NULL REFERENCES works(key) ON DELETE CASCADE, kind TEXT NOT NULL,
   PRIMARY KEY (key, work_key)
 );
 CREATE INDEX IF NOT EXISTS work_keys_work ON work_keys (work_key);
--- form: text (a Calibre book with text), file (a Calibre book without text, or a Zotero attachment), quotes. detail is JSON.
+-- form: text (a Calibre book with text, an indexed paper or reading), file (a Calibre book without text, or a Zotero attachment), quotes. detail is JSON.
 CREATE TABLE IF NOT EXISTS holdings (
   work_key TEXT NOT NULL REFERENCES works(key) ON DELETE CASCADE, form TEXT NOT NULL CHECK (form IN ('text', 'file', 'quotes')),
   ref TEXT NOT NULL, detail TEXT NOT NULL, PRIMARY KEY (work_key, form, ref)
@@ -92,9 +95,32 @@ export function openDb(path = process.env.HOLDINGS_DB ?? "data/holdings.db"): DB
   db.pragma("foreign_keys = ON");
   const version = Number(db.pragma("user_version", { simple: true }));
   if (version > SCHEMA_VERSION) throw new Error(`${path} has schema ${version}; this build knows ${SCHEMA_VERSION}.`);
+  if (version > 0 && version < 5) addReadingKind(db);
   db.exec(SCHEMA);
   db.pragma(`user_version = ${SCHEMA_VERSION}`);
   return db;
+}
+
+/**
+ * Schema 5 lets a work be a reading. SQLite can't change a CHECK, so works is copied into a new table (SQLite's
+ * documented way), keeping its rows: the next rebuild compares against them to record graduated keys. Foreign
+ * keys are off meanwhile, or dropping the old table would empty work_keys and holdings.
+ */
+function addReadingKind(db: DB): void {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'works'").get()) return;
+  db.pragma("foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      db.exec(`${worksTable("works_v5")}
+        INSERT INTO works_v5 SELECT key, kind, item_type, title, creators, year, citekey, isbns, blockers, candidates FROM works;
+        DROP TABLE works;
+        ALTER TABLE works_v5 RENAME TO works;`);
+      const broken = db.pragma("foreign_key_check") as unknown[];
+      if (broken.length) throw new Error(`schema 5: ${broken.length} rows lost their work`);
+    })();
+  } finally {
+    db.pragma("foreign_keys = ON");
+  }
 }
 
 export function getMeta(db: DB, key: string): string | undefined {
