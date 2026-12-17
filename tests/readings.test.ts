@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { bibliography } from "../src/bibliography.js";
 import { checkResults, runChecks } from "../src/checks.js";
 import { type DB, now, openDb } from "../src/db.js";
 import { FEEDS, feedUrl, pollFeed } from "../src/feeds.js";
@@ -234,6 +235,24 @@ describe("folding readings into works", () => {
     item("SHEL0001", { itemType: "book", citationKey: "roe1999shelf" });
     expect(load([reading(CHAPTER_4, { coverage: "excerpt", excerpt_range: "chap. 4", zotero: excerptOf("SHEL0001") })]).retired).toEqual([`reading:${CHAPTER_4}`]);
     expect(work(`reading:${CHAPTER_4}`).key).toBe(`zotero:${LIB}/SHEL0001`);
+  });
+});
+
+describe("bibliography", () => {
+  it("names an unfiled reading for readings-mcp, by its citekey or the one proposed", () => {
+    item("ABCD1234", { itemType: "magazineArticle", title: "Filed", citationKey: "doe2025filed" });
+    load([
+      reading(LOOSE, { citekey: "doe2025loose" }),
+      reading(ARTICLE, { proposed_citekey: "doe2025proposed" }),
+      reading(OLD, { zotero: same("ABCD1234"), citekey: "doe2025filed" }),
+    ]);
+    const b = bibliography(db, ["doe2025loose", "@doe2025proposed", "doe2025filed"]);
+    expect(b.unfiled).toEqual([
+      { citekey: "doe2025loose", work: `reading:${LOOSE}`, book_id: null, calibre_uuid: null, reading_uuid: LOOSE },
+      { citekey: "doe2025proposed", work: `reading:${ARTICLE}`, book_id: null, calibre_uuid: null, reading_uuid: ARTICLE },
+    ]);
+    expect(b.items.map((i) => i.id)).toEqual(["doe2025filed"]);
+    expect(b.missing).toEqual([]);
   });
 });
 

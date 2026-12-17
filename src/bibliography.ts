@@ -99,8 +99,11 @@ export function toCsl(data: Zotero, id: string): Csl {
 export interface Bibliography {
   /** Works filed in Zotero, as CSL JSON; each id is the citekey asked for. */
   items: Csl[];
-  /** Calibre books not filed in Zotero that carry the citekey, pinned or only proposed: corpus-mcp can describe them. */
-  unfiled: { citekey: string; work: string; book_id: string | null; calibre_uuid: string | null }[];
+  /**
+   * Works not filed in Zotero that carry the citekey, pinned or only proposed. A Calibre book's corpus-mcp can describe
+   * (GET /api/csl?book=); a reading's, with reading_uuid, readings-mcp (GET /api/csl?reading=reading:<uuid>).
+   */
+  unfiled: { citekey: string; work: string; book_id: string | null; calibre_uuid: string | null; reading_uuid?: string }[];
   /** Citekeys more than one work answers to. */
   ambiguous: { citekey: string; candidates: string[] }[];
   /** Citekeys no work has, and works that can't be described (a quoted work matched to no item). */
@@ -154,6 +157,8 @@ export function bibliography(db: DB, citekeys: string[], keys: string[] = []): B
       const held = book.get(work.key) as { ref: string; detail: string } | undefined;
       const uuid = held ? (JSON.parse(held.detail) as { calibre_uuid?: string | null }).calibre_uuid ?? null : null;
       out.unfiled.push({ citekey, work: work.key, book_id: held?.ref ?? null, calibre_uuid: uuid ?? (work.key.startsWith("calibre:") ? work.key.slice(8) : null) });
+    } else if (work.kind === "reading") {
+      out.unfiled.push({ citekey, work: work.key, book_id: null, calibre_uuid: null, reading_uuid: work.key.slice("reading:".length) });
     } else out.missing.push(citekey);
   }
   return out;
