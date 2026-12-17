@@ -225,9 +225,19 @@ describe("folding readings into works", () => {
     item("ABCD1234", {});
     feed("books", { version: 1, books: [] });
     load([reading(ARTICLE, { zotero: same("ABCD1234") }), reading(LOOSE, { former_uuids: [ARTICLE] })], { counts: [] });
+    const env = { HOLDINGS_READINGS_URL: "http://readings-mcp.example:8000" };
+    runChecks(db, env);
+    const check = () => checkResults(db).find((c) => c.name === "one-work-per-exact-key")!;
+    expect(check().feeds.map((f) => f.name)).toContain("readings");
+    expect(check().examples.map((e) => e.ref)).toEqual([`reading:${ARTICLE}`]);
+    // A readings snapshot gone stale: no verdict from it, and the finding kept as it was.
+    db.prepare("UPDATE feeds SET ok_at = ? WHERE name = 'readings'").run(new Date(Date.now() - 3 * 3_600_000).toISOString());
+    runChecks(db, env);
+    expect(check()).toMatchObject({ result: "skipped", reason: "readings is stale", count: 1 });
+    // With the feed turned off, the check doesn't rest on it.
     runChecks(db, {});
-    const check = checkResults(db).find((c) => c.name === "one-work-per-exact-key")!;
-    expect(check.examples.map((e) => e.ref)).toEqual([`reading:${ARTICLE}`]);
+    expect(check().feeds.map((f) => f.name)).not.toContain("readings");
+    expect(check().result).not.toBe("skipped");
   });
 
   it("keeps an unfiled reading's key resolving once it's linked as an excerpt", () => {

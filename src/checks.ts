@@ -27,8 +27,8 @@ interface Finding {
 interface Check {
   name: string;
   fix: string;
-  /** The feeds its verdict rests on. */
-  feeds(db: DB): string[];
+  /** The feeds its verdict rests on: one that's turned off isn't, or the check would always be skipped. */
+  feeds(db: DB, env: NodeJS.ProcessEnv): string[];
   run(db: DB, env: NodeJS.ProcessEnv, at: number): Finding[];
   /** False when the check isn't set up here: it is then left out of the results rather than reported as skipped. */
   applies?(env: NodeJS.ProcessEnv): boolean;
@@ -173,7 +173,7 @@ export const CHECKS: Check[] = [
     // Not ISBNs: editions share them, and find_work asks the caller to pick. A shared citekey is reported, never failed.
     name: "one-work-per-exact-key",
     fix: "holdings-mcp; Zotero for a citekey",
-    feeds: (db) => ["books", "counts", ...zoteroFeeds(db)],
+    feeds: (db, env) => ["books", "counts", ...(configured(env, "HOLDINGS_READINGS_URL") ? ["readings"] : []), ...zoteroFeeds(db)],
     run: (db) => [
       ...sharedKeys(db, "'work', 'item', 'calibre', 'book', 'quote', 'reading', 'former'").map((r) => ({ ref: r.key, detail: `Names ${r.works}.`, severity: "fail" as const })),
       ...sharedKeys(db, "'citekey'").map((r) => ({ ref: `citekey:${r.key}`, detail: `Citekey shared by ${r.works}.`, severity: "drift" as const, allowanceMs: null })),
@@ -333,7 +333,7 @@ export function runChecks(db: DB, env: NodeJS.ProcessEnv = process.env, at = Dat
       continue;
     }
     let findings: Finding[];
-    const feeds = check.feeds(db);
+    const feeds = check.feeds(db, env);
     const reason = unusable(db, feeds);
     try {
       if (reason) throw new Error(reason);
