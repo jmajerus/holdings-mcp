@@ -103,6 +103,8 @@ export function rebuildWorks(db: DB): RebuildResult {
   const holdings: { work_key: string; form: string; ref: string; detail: unknown }[] = [];
   /** Where each Calibre book went, by UUID: its Zotero item's work, or its own. */
   const bookWorks = new Map<string, string>();
+  /** Where each reading went, by its UUID and former UUIDs (lower case): its item's work, the book it's an excerpt of, or its own. */
+  const readingWorks = new Map<string, string>();
   const alias = (key: string | null | undefined, work_key: string, kind: string) => key && keys.push({ key, work_key, kind });
 
   for (const item of items) {
@@ -155,7 +157,10 @@ export function rebuildWorks(db: DB): RebuildResult {
       });
     }
     // An excerpt's keys name the book it's from; its citekey and ISBN are the book's business, not the excerpt's.
-    for (const uuid of [reading.reading_uuid, ...reading.former_uuids]) alias(`reading:${uuid}`, target, "reading");
+    for (const uuid of [reading.reading_uuid, ...reading.former_uuids]) {
+      alias(`reading:${uuid}`, target, "reading");
+      readingWorks.set(uuid.toLowerCase(), target);
+    }
     if (!excerpt) {
       const work = works.get(target)!;
       if (!work.citekey && reading.citekey) work.citekey = reading.citekey;
@@ -208,8 +213,9 @@ export function rebuildWorks(db: DB): RebuildResult {
   for (const entry of counts) {
     if (isPlaceholderCitekey(entry.citekey)) continue;
     const matched = entry.zotero ? workKey(entry.zotero.library, entry.zotero.key) : null;
-    // A work quoted from a Calibre book joins that book's work: an exact link, not a guess from its title.
-    let target = matched && works.get(matched)?.kind === "zotero" ? matched : (entry.calibre_uuid && bookWorks.get(entry.calibre_uuid)) || null;
+    // A work quoted from a Calibre book or a reading joins its work: an exact link, not a guess from its title.
+    let target = matched && works.get(matched)?.kind === "zotero" ? matched
+      : (entry.calibre_uuid && bookWorks.get(entry.calibre_uuid)) || (entry.reading_uuid && readingWorks.get(entry.reading_uuid.toLowerCase())) || null;
     if (!target) {
       // Reported by the items-exist check (src/checks.ts).
       if (entry.work_id === undefined) continue;

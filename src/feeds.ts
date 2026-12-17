@@ -34,6 +34,8 @@ export interface CountEntry {
   work_id?: number;
   /** The Calibre book an unmatched work's quotes were saved from (add_quote), so it joins that book's work. */
   calibre_uuid?: string | null;
+  /** The unfiled reading an unmatched work's quotes were saved from (lower-case bare UUID), so it joins that reading's work. */
+  reading_uuid?: string | null;
   /** Ids of quote-mcp works merged into this one when it was filed: their quote:<id> keys now name it. */
   former_work_ids?: number[];
   match?: "zotero" | "unmatched" | "ambiguous";
@@ -144,7 +146,7 @@ const bookFields = check(
 const countFields = check(
   { quotes: count, notes: count },
   { verified: count, work_id: id, former_work_ids: ids, match, zotero: zoteroRef, citekey: nullable(nonEmpty), candidates: texts,
-    title: text, authors: texts, year, calibre_uuid: nullable(nonEmpty) },
+    title: text, authors: texts, year, calibre_uuid: nullable(nonEmpty), reading_uuid: nullable(nonEmpty) },
 );
 
 const pdf: Rule = [(v) => isObject(v) && typeof v.attachment === "string" && v.attachment.length > 0

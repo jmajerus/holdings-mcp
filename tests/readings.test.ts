@@ -238,6 +238,40 @@ describe("folding readings into works", () => {
   });
 });
 
+describe("quotes from a reading", () => {
+  it("joins an unmatched quote-mcp work to its unfiled reading's work, and follows it when the reading is filed", () => {
+    feed("books", { version: 1, books: [] });
+    load([reading(LOOSE, { citekey: "doe2025loose" })], { counts: [
+      { work_id: 801, match: "unmatched", reading_uuid: LOOSE, title: "The Tyranny of Metrics", quotes: 3, notes: 1, verified: 3 },
+      { work_id: 802, match: "unmatched", reading_uuid: null, title: "Elsewhere", quotes: 1, notes: 0, verified: 0 },
+    ] });
+    const loose = work("quote:801");
+    expect(loose.key).toBe(`reading:${LOOSE}`);
+    expect(loose.holdings.quotes).toMatchObject({ quotes: 3, notes: 1, work: `reading:${LOOSE}` });
+    expect(loose.holdings.text.readings[0].reading).toBe(`reading:${LOOSE}`);
+    expect(work("quote:802").key).toBe("quote:802");
+    expect(findWork(db, {}).total).toBe(2);
+    expect(() => FEEDS.find((f) => f.name === "counts")!.parse({ version: 1, works: [{ work_id: 1, reading_uuid: "", quotes: 0, notes: 0 }] })).toThrow(/reading_uuid/);
+
+    // Filed: quote-mcp folds work 801 into the item's work 900, as it does for a Calibre book.
+    item("ABCD1234", { citationKey: "doe2025loose" });
+    const r = load([reading(LOOSE, { zotero: same("ABCD1234"), citekey: "doe2025loose" })], { counts: [
+      { work_id: 900, match: "zotero", zotero: { library: LIB, key: "ABCD1234" }, former_work_ids: [801], citekey: "doe2025loose", quotes: 3, notes: 1, verified: 3 },
+    ] });
+    expect(r.retired).toEqual([`reading:${LOOSE}`]);
+    for (const key of ["quote:801", "quote:900", `reading:${LOOSE}`]) expect(work(key).key).toBe(`zotero:${LIB}/ABCD1234`);
+    expect(work("doe2025loose").holdings.quotes).toMatchObject({ quotes: 3 });
+  });
+
+  it("joins quotes from a reading linked as an excerpt to the book", () => {
+    item("SHEL0001", { itemType: "book", citationKey: "roe1999shelf" });
+    load([reading(CHAPTER_4, { coverage: "excerpt", zotero: excerptOf("SHEL0001") })], { counts: [
+      { work_id: 803, match: "unmatched", reading_uuid: CHAPTER_4.toUpperCase(), quotes: 2, notes: 0, verified: 2 },
+    ] });
+    expect(work("quote:803").key).toBe(`zotero:${LIB}/SHEL0001`);
+  });
+});
+
 describe("bibliography", () => {
   it("names an unfiled reading for readings-mcp, by its citekey or the one proposed", () => {
     item("ABCD1234", { itemType: "magazineArticle", title: "Filed", citationKey: "doe2025filed" });
