@@ -1,5 +1,5 @@
 import { type DB, now } from "./db.js";
-import { type BookEntry, type CountEntry, type PaperEntry, snapshot } from "./feeds.js";
+import { type BookEntry, type CountEntry, type PaperEntry, type ReadingEntry, snapshot } from "./feeds.js";
 import { holdingsFeeds } from "./queries.js";
 import { isbn13, isbnsOf, workKey } from "./works.js";
 
@@ -44,7 +44,7 @@ export interface MissingAlias { work: string; library: string; key: string; alia
  */
 export function formerCitekeysOutsideExtra(db: DB): MissingAlias[] {
   const rows = db.prepare(`SELECT f.key, f.work_key, f.at, w.citekey FROM former_keys f JOIN works w ON w.key = f.work_key AND w.kind = 'zotero'
-    WHERE f.key NOT LIKE 'calibre:%' AND f.key NOT LIKE 'quote:%'
+    WHERE f.key NOT LIKE 'calibre:%' AND f.key NOT LIKE 'quote:%' AND f.key NOT LIKE 'reading:%'
       AND NOT EXISTS (SELECT 1 FROM work_keys k WHERE k.key = f.key AND k.kind IN ('citekey', 'alias'))
     ORDER BY f.key`).all() as { key: string; work_key: string; at: string; citekey: string | null }[];
   return rows.map((r) => {
@@ -68,6 +68,9 @@ export function citekeyAliasesJson(db: DB) {
     findings: missing.map((m) => ({ kind: "missing-alias", library: m.library, item_key: m.key, alias: m.alias, current_key: m.citekey, recorded_at: m.recorded_at, work: m.work })),
   };
 }
+
+/** Whether a feed's setting turns it on (src/feeds.ts, feedUrl): a check on a feed that's off is left out. */
+const configured = (env: NodeJS.ProcessEnv, setting: string) => !!env[setting]?.trim() && env[setting]!.trim().toLowerCase() !== "off";
 
 const zoteroFeeds = (db: DB) => (db.prepare("SELECT name FROM feeds WHERE name LIKE 'zotero:%' ORDER BY name").pluck().all() as string[]);
 
@@ -111,11 +114,44 @@ export const CHECKS: Check[] = [
     name: "papers-are-works",
     fix: "papers-mcp",
     feeds: (db) => ["papers", ...zoteroFeeds(db)],
-    applies: (env) => !!env.HOLDINGS_PAPERS_URL?.trim() && env.HOLDINGS_PAPERS_URL.trim().toLowerCase() !== "off",
+    applies: (env) => configured(env, "HOLDINGS_PAPERS_URL"),
     run: (db) => snapshot<PaperEntry>(db, "papers").flatMap((p) => {
       const why = missingItem(db, p.zotero.library, p.zotero.key);
       return why ? [{ ref: `paper:${p.zotero.library}/${p.zotero.key}`, detail: `papers-mcp lists ${p.zotero.library}/${p.zotero.key}, which is ${why}.`, severity: "drift" as const, allowanceMs: HOUR }] : [];
     }),
+  },
+  {
+    // A reading whose item isn't a work stands as reading:<uuid>, marked not_in_zotero, until the two catch up.
+    name: "readings-are-works",
+    fix: "readings-mcp",
+    feeds: (db) => ["readings", ...zoteroFeeds(db)],
+    applies: (env) => configured(env, "HOLDINGS_READINGS_URL"),
+    run: (db) => snapshot<ReadingEntry>(db, "readings").flatMap((r) => {
+      const why = r.zotero && missingItem(db, r.zotero.library, r.zotero.key);
+      const as = r.zotero?.relation === "excerpt_of" ? "as the book it's an excerpt of" : "as its item";
+      return why ? [{ ref: `reading:${r.reading_uuid}`, detail: `readings-mcp names ${r.zotero!.library}/${r.zotero!.key} ${as}, which is ${why}.`, severity: "drift" as const, allowanceMs: HOUR }] : [];
+    }),
+  },
+  {
+    // papers-mcp indexes an item's PDFs from Zotero; readings-mcp its own copy. Both at once is the same text twice,
+    // with two sets of page labels to cite from: a person unlinks the reading, or takes the PDF out of Zotero.
+    name: "papers-readings-overlap",
+    fix: "a person: unlink the reading in readings-mcp, or remove the PDF from the Zotero item",
+    feeds: () => ["papers", "readings"],
+    applies: (env) => configured(env, "HOLDINGS_PAPERS_URL") && configured(env, "HOLDINGS_READINGS_URL"),
+    run: (db) => {
+      const papers = new Set(snapshot<PaperEntry>(db, "papers").filter((p) => p.has_text).map((p) => `${p.zotero.library}/${p.zotero.key}`));
+      const both = new Map<string, ReadingEntry[]>();
+      for (const r of snapshot<ReadingEntry>(db, "readings")) {
+        const item = r.zotero && `${r.zotero.library}/${r.zotero.key}`;
+        if (item && r.has_text && papers.has(item)) both.set(item, [...both.get(item) ?? [], r]);
+      }
+      return [...both].map(([item, readings]) => ({
+        ref: item,
+        detail: `${item} is indexed by papers-mcp and by readings-mcp (${readings.map((r) => `reading:${r.reading_uuid}${r.zotero!.relation === "excerpt_of" ? `, an excerpt${r.excerpt_range ? ` (${r.excerpt_range})` : ""}` : ""}`).join("; ")}).`,
+        severity: "drift" as const, allowanceMs: null,
+      }));
+    },
   },
   {
     name: "one-quote-work-per-item",
@@ -139,7 +175,7 @@ export const CHECKS: Check[] = [
     fix: "holdings-mcp; Zotero for a citekey",
     feeds: (db) => ["books", "counts", ...zoteroFeeds(db)],
     run: (db) => [
-      ...sharedKeys(db, "'work', 'item', 'calibre', 'book', 'quote', 'former'").map((r) => ({ ref: r.key, detail: `Names ${r.works}.`, severity: "fail" as const })),
+      ...sharedKeys(db, "'work', 'item', 'calibre', 'book', 'quote', 'reading', 'former'").map((r) => ({ ref: r.key, detail: `Names ${r.works}.`, severity: "fail" as const })),
       ...sharedKeys(db, "'citekey'").map((r) => ({ ref: `citekey:${r.key}`, detail: `Citekey shared by ${r.works}.`, severity: "drift" as const, allowanceMs: null })),
     ],
   },
@@ -224,6 +260,7 @@ export function ownerOf(check: string, ref: string, detail: string): string {
   switch (check) {
     case "items-exist": return ref.startsWith("book:") ? "corpus-mcp" : "quote-mcp";
     case "papers-are-works": return "papers-mcp";
+    case "readings-are-works": case "papers-readings-overlap": return "readings-mcp";
     case "one-quote-work-per-item": return "quote-mcp";
     // A citekey a Calibre book also has came from corpus-mcp (pinned or proposed); two items' clash is fixed in Zotero.
     case "one-work-per-exact-key": return !ref.startsWith("citekey:") ? "holdings-mcp" : /\bcalibre:|\bmain:/.test(detail) ? "corpus-mcp" : "zotero-mcp";
@@ -247,7 +284,7 @@ function acrossLibraries(detail: string): boolean {
 export function needsPerson(check: string, ref: string, detail: string, severity: string): boolean {
   if (SERVICE_CHECKS.has(check)) return false;
   if (severity === "fail") return true;
-  if (check === "likely-missed-matches") return true;
+  if (check === "likely-missed-matches" || check === "papers-readings-overlap") return true;
   return ref.startsWith("citekey:") && !acrossLibraries(detail);
 }
 

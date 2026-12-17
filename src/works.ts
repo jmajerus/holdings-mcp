@@ -1,10 +1,10 @@
 import { type DB, getMeta, now, setMeta } from "./db.js";
-import { type BookEntry, type CountEntry, type PaperEntry, snapshot } from "./feeds.js";
+import { type BookEntry, type CountEntry, type PaperEntry, type ReadingEntry, snapshot } from "./feeds.js";
 
 /**
  * Rebuilds works, their keys, and their holdings from the Zotero mirror and the feeds' last snapshots
- * (PLAN.md, Data and Keys). Zotero items come first; a Calibre book or quote-mcp work joins the item it's
- * matched to, and becomes a work of its own (calibre:<uuid>, quote:<id>) when there's no item to join.
+ * (PLAN.md, Data and Keys). Zotero items come first; a Calibre book, reading, or quote-mcp work joins the item
+ * it's matched to, and becomes a work of its own (calibre:<uuid>, reading:<uuid>, quote:<id>) when there's no item to join.
  * Unfiled books and quote-mcp works are never joined to each other on title guesses, only by the Calibre
  * UUID quote-mcp records when a quote is saved from a book.
  *
@@ -24,7 +24,7 @@ interface ZoteroData {
 }
 
 interface Work {
-  key: string; kind: "zotero" | "calibre" | "quote"; item_type: string | null; title: string; creators: string[];
+  key: string; kind: "zotero" | "calibre" | "quote" | "reading"; item_type: string | null; title: string; creators: string[];
   year: string | null; citekey: string | null; isbns: string[]; blockers: string[]; candidates: string[];
 }
 
@@ -73,11 +73,11 @@ export function isbnsOf(text: unknown): string[] {
 }
 
 /**
- * Raise when rebuildWorks derives something new from the same mirror and feeds (2: proposed citekeys). A store built
+ * Raise when rebuildWorks derives something new from the same mirror and feeds (2: proposed citekeys; 3: readings). A store built
  * by an older number is rebuilt at the next refresh even when no source changed; otherwise a deploy that adds a
  * key shows nothing new until some feed happens to change.
  */
-export const WORKS_VERSION = 2;
+export const WORKS_VERSION = 3;
 
 /** Whether the works were built by an older rebuildWorks than this one. */
 export const worksOutdated = (db: DB) => getMeta(db, "works_version") !== String(WORKS_VERSION);
@@ -94,6 +94,7 @@ export function rebuildWorks(db: DB): RebuildResult {
   const books = snapshot<BookEntry>(db, "books");
   const counts = snapshot<CountEntry>(db, "counts");
   const papers = snapshot<PaperEntry>(db, "papers");
+  const readings = snapshot<ReadingEntry>(db, "readings");
   const items = db.prepare(`SELECT library, key, item_type, parent_key, data FROM zotero_items WHERE deleted = 0`).all() as
     { library: string; key: string; item_type: string; parent_key: string | null; data: string }[];
 
@@ -134,6 +135,41 @@ export function rebuildWorks(db: DB): RebuildResult {
     holdings.push({
       work_key: target, form: "text", ref: `paper:${paper.zotero.key}`,
       detail: { source: "papers", key: paper.zotero.key, library: paper.zotero.library, citekey: paper.citekey ?? null, pdfs: paper.pdfs.map((p) => ({ attachment: p.attachment, pages: p.pages ?? null, page_labels: p.page_labels ?? null })) },
+    });
+  }
+
+  // A reading readings-mcp has indexed: a text holding of the item it is ("same"), or of the book it's an excerpt
+  // of ("excerpt_of": one parent can have several); unfiled, or matched to an item that isn't a work, a work of its own.
+  for (const reading of readings) {
+    if (isPlaceholderCitekey(reading.citekey)) continue;
+    const matched = reading.zotero ? workKey(reading.zotero.library, reading.zotero.key) : null;
+    const target = matched && works.get(matched)?.kind === "zotero" ? matched : `reading:${reading.reading_uuid}`;
+    const same = target === matched && reading.zotero?.relation === "same";
+    const excerpt = target === matched && reading.zotero?.relation === "excerpt_of";
+    if (!works.has(target)) {
+      // Unlike a Calibre book's, an unfiled reading's no_citekey waits until readings-mcp neither has nor proposes one.
+      const blockers = ["not_in_zotero", ...(!reading.citekey && !reading.proposed_citekey ? ["no_citekey"] : [])];
+      works.set(target, {
+        key: target, kind: "reading", item_type: reading.item_type ?? null, title: reading.title, creators: reading.authors, year: yearOf(reading.year ?? reading.date),
+        citekey: reading.citekey ?? null, isbns: isbnsOf(reading.isbn), blockers, candidates: [],
+      });
+    }
+    // An excerpt's keys name the book it's from; its citekey and ISBN are the book's business, not the excerpt's.
+    for (const uuid of [reading.reading_uuid, ...reading.former_uuids]) alias(`reading:${uuid}`, target, "reading");
+    if (!excerpt) {
+      const work = works.get(target)!;
+      if (!work.citekey && reading.citekey) work.citekey = reading.citekey;
+      for (const isbn of isbnsOf(reading.isbn)) if (!work.isbns.includes(isbn)) work.isbns.push(isbn);
+      alias(reading.citekey, target, "citekey");
+      if (!reading.citekey) alias(reading.proposed_citekey, target, "proposed");
+    }
+    holdings.push({
+      work_key: target, form: reading.has_text ? "text" : "file", ref: `reading:${reading.reading_uuid}`,
+      detail: {
+        source: "readings", reading_uuid: reading.reading_uuid, format: reading.format, coverage: excerpt ? "excerpt" : reading.coverage,
+        excerpt_range: reading.excerpt_range ?? null, title: reading.title, page_count: reading.page_count ?? null, page_kind: reading.page_kind ?? null,
+        relation: same ? "same" : excerpt ? "excerpt_of" : null, matched_by: target === matched ? reading.zotero?.matched_by ?? null : null,
+      },
     });
   }
 
@@ -196,7 +232,8 @@ export function rebuildWorks(db: DB): RebuildResult {
   }
 
   for (const work of works.values()) {
-    if (!work.citekey) work.blockers.push("no_citekey");
+    // A reading's own no_citekey was decided above.
+    if (!work.citekey && work.kind !== "reading") work.blockers.push("no_citekey");
     alias(work.citekey, work.key, "citekey");
     for (const isbn of work.isbns) {
       alias(isbn, work.key, "isbn");

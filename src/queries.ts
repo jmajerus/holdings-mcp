@@ -27,7 +27,18 @@ const TOOLS = {
   paper: ["search_papers", "read_paper", "get_paper_outline", "cite_passage", "render_page"],
   calibreFile: ["render_page"],
   quotes: ["search_quotes", "cite_quote"],
+  reading: ["search_readings", "read_reading", "get_reading_outline", "cite_passage"],
 } as const;
+
+interface ReadingDetail { reading_uuid: string; format: string; coverage: string; excerpt_range: string | null; page_count: number | null; page_kind: string | null }
+
+/** A reading as readings-mcp's tools take it (reading:<uuid>); render_page only for a PDF. Full readings before excerpts. */
+const readingsOf = (details: Record<string, unknown>[]) => (details.filter((d) => d.source === "readings") as unknown as ReadingDetail[])
+  .sort((a, b) => Number(a.coverage === "excerpt") - Number(b.coverage === "excerpt"))
+  .map((r) => ({
+    service: "readings-mcp", reading: `reading:${r.reading_uuid}`, format: r.format, coverage: r.coverage, excerpt_range: r.excerpt_range ?? null,
+    pages: r.page_count ?? null, page_kind: r.page_kind ?? null, tools: r.format === "pdf" ? [...TOOLS.reading, "render_page"] : [...TOOLS.reading],
+  }));
 
 interface WorkRow {
   key: string; kind: string; item_type: string | null; title: string; creators: string; year: string | null;
@@ -50,7 +61,7 @@ function describe(db: DB, row: WorkRow, full = false) {
   if (former.length) keys.former_keys = former;
   const aliases = (db.prepare("SELECT key FROM work_keys WHERE work_key = ? AND kind = 'alias' ORDER BY key").pluck().all(row.key) as string[]);
   if (aliases.length) keys.aliases = aliases;
-  for (const [kind, name] of [["book", "book_ids"], ["calibre", "calibre"], ["quote", "quote"], ["isbn", "isbn"]] as const) {
+  for (const [kind, name] of [["book", "book_ids"], ["calibre", "calibre"], ["reading", "readings"], ["quote", "quote"], ["isbn", "isbn"]] as const) {
     const some = keysOf(kind);
     if (some.length) keys[name] = some;
   }
@@ -60,7 +71,10 @@ function describe(db: DB, row: WorkRow, full = false) {
   const rows = db.prepare("SELECT form, ref, detail FROM holdings WHERE work_key = ? ORDER BY form, ref").all(row.key) as HoldingRow[];
   const holdings: Record<string, unknown> = {};
   const texts = rows.filter((h) => h.form === "text").map((h) => parse<Record<string, unknown>>(h.detail));
-  const text = texts.filter((t) => t.source !== "papers") as { book_id: string; library: string; formats: string[] }[];
+  const text = texts.filter((t) => t.source === "calibre") as { book_id: string; library: string; formats: string[] }[];
+  // readings-mcp's readings: always at holdings.text.readings, whatever else the work holds, since one book can have several excerpts.
+  const readings = readingsOf(texts);
+  const readingText = readings.length ? { readings } : {};
   // A Zotero item's PDFs, indexed by papers-mcp, whose tools take the item key or citekey.
   // Named as papers-mcp knows it (its citekey, else the stable item key), not by Zotero's citekey, which papers-mcp may not have caught up with.
   const paper = texts.find((t) => t.source === "papers") as { key: string; citekey?: string | null; pdfs: { attachment: string; pages: number | null }[] } | undefined;
@@ -68,14 +82,18 @@ function describe(db: DB, row: WorkRow, full = false) {
   const paperText = paper && { service: "papers-mcp", paper: paper.citekey ?? paper.key, pdfs: paper.pdfs.length, pages, tools: TOOLS.paper };
   if (text.length) {
     const [first, ...others] = text;
-    holdings.text = { book_id: first.book_id, library: first.library, formats: first.formats, tools: TOOLS.text, ...(others.length ? { other_copies: others.map(({ book_id, library, formats }) => ({ book_id, library, formats })) } : {}), ...(paperText ? { also: paperText } : {}) };
-  } else if (paperText) holdings.text = paperText;
+    holdings.text = { book_id: first.book_id, library: first.library, formats: first.formats, tools: TOOLS.text, ...(others.length ? { other_copies: others.map(({ book_id, library, formats }) => ({ book_id, library, formats })) } : {}), ...(paperText ? { also: paperText } : {}), ...readingText };
+  } else if (paperText) holdings.text = { ...paperText, ...readingText };
+  else if (readings.length) holdings.text = readingText;
   const files = rows.filter((h) => h.form === "file").map((h) => parse<Record<string, unknown>>(h.detail));
   const calibreFiles = files.filter((f) => f.source === "calibre").map(({ book_id, library, formats }) => ({ book_id, library, formats, tools: TOOLS.calibreFile }));
   const zoteroFiles = files.filter((f) => f.source === "zotero").map(({ key, title, content_type, filename }) => ({ attachment: key, title, content_type, filename }));
-  if (calibreFiles.length || zoteroFiles.length) {
+  // A reading readings-mcp lists without text (it lists indexed readings only, so rarely): nothing to search, only to open.
+  const readingFiles = readingsOf(files).map(({ tools: _, ...r }) => r);
+  if (calibreFiles.length || zoteroFiles.length || readingFiles.length) {
     holdings.file = {
       ...(calibreFiles.length ? { calibre: calibreFiles } : {}),
+      ...(readingFiles.length ? { readings: readingFiles } : {}),
       ...(zoteroFiles.length ? (full ? { zotero: zoteroFiles } : { zotero_attachments: zoteroFiles.length }) : {}),
     };
   }
@@ -113,7 +131,7 @@ function keyForms(key: string): string[] {
   const k = key.trim().replace(/^@/, "");
   const forms = [k];
   if (/^(users|groups)\/\d+\/[A-Z0-9]{8}$/i.test(k)) forms.push(`zotero:${k}`);
-  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(k)) forms.push(`calibre:${k}`);
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(k)) forms.push(`calibre:${k}`, `reading:${k}`);
   if (/^[0-9X-]{10,17}$/i.test(k)) {
     const isbn = k.replace(/-/g, "").toUpperCase();
     forms.push(isbn, isbn13(isbn));
@@ -219,6 +237,7 @@ export function holdingsStatus(db: DB, staleAfterSeconds = 1800) {
       total: count("SELECT COUNT(*) AS n FROM works"),
       in_zotero: count("SELECT COUNT(*) AS n FROM works WHERE kind = 'zotero'"),
       calibre_only: count("SELECT COUNT(*) AS n FROM works WHERE kind = 'calibre'"),
+      readings_only: count("SELECT COUNT(*) AS n FROM works WHERE kind = 'reading'"),
       quotes_unmatched: count("SELECT COUNT(*) AS n FROM works WHERE kind = 'quote' AND blockers LIKE '%not_in_zotero%'"),
       quotes_ambiguous: count("SELECT COUNT(*) AS n FROM works WHERE kind = 'quote' AND blockers LIKE '%ambiguous_edition%'"),
       no_citekey: count("SELECT COUNT(*) AS n FROM works WHERE blockers LIKE '%no_citekey%'"),

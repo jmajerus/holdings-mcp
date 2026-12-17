@@ -13,6 +13,8 @@ import { pathSegment, queryValue } from "./urls.js";
 const LABELS: Record<string, string> = {
   "items-exist": "A feed names a Zotero item that isn't there",
   "papers-are-works": "papers-mcp lists an item that isn't a work",
+  "readings-are-works": "readings-mcp names an item that isn't a work",
+  "papers-readings-overlap": "papers-mcp and readings-mcp both index one item",
   "one-quote-work-per-item": "Two quote-mcp works name one item",
   "one-work-per-exact-key": "One key names two works",
   "citekey-aliases": "A citekey alias (tex.ids) is missing or taken",
@@ -104,6 +106,10 @@ function links(db: DB, item: WorklistItem): string {
     out.push(book ? `<a href="${esc(corpus)}/admin/books/${pathSegment(book)}">${esc(book)} in corpus-mcp</a>` : `<a href="${esc(corpus)}/admin/zotero">corpus-mcp</a>`);
   }
   if (quotes && (item.check === "one-quote-work-per-item" || item.ref.startsWith("quote:") || item.ref.startsWith("quotes:"))) out.push(`<a href="${esc(quotes)}/admin">quote-mcp</a>`);
+  const readings = sourceOrigin(db, "readings");
+  if (readings && item.owner === "readings-mcp") {
+    for (const [, uuid] of `${item.ref} ${item.detail}`.matchAll(/\breading:([0-9a-f-]+)/gi)) out.push(`<a href="${esc(readings)}/admin/readings/${pathSegment(uuid)}">reading ${esc(uuid.slice(0, 8))} in readings-mcp</a>`);
+  }
   return [...new Set(out)].join(" · ");
 }
 
@@ -125,6 +131,12 @@ export function nextStep(db: DB, item: WorklistItem): string {
     const citekey = items.length === 1 ? (db.prepare("SELECT citekey FROM works WHERE key = ?").get(`zotero:${items[0]}`) as { citekey: string | null } | undefined)?.citekey : null;
     return `Confirm the match on the book's page in corpus-mcp${book && citekey ? ` (or pin_citekey ${book} ${citekey})` : ""}, or remove the Calibre UUID from the item's Extra if it's another book.`;
   }
+  if (item.check === "papers-readings-overlap") {
+    return "If the reading is the same text as the item's PDF, unlink it on its page in readings-mcp; if it's the better copy, remove the PDF from the Zotero item. If both are wanted, dismiss it here.";
+  }
+  if (item.check === "readings-are-works") {
+    return /trash/.test(item.detail) ? "Restore the item from Zotero's trash, or link the reading to another item in readings-mcp." : "File the item in Zotero again, or link the reading to another item in readings-mcp.";
+  }
   if (item.check === "one-work-per-exact-key" && item.owner === "corpus-mcp") {
     return "If it's the same book, match the book to the Zotero item in corpus-mcp; if not, pin a different citekey on the book's page.";
   }
@@ -145,6 +157,10 @@ function targetOf(db: DB, item: WorklistItem): { service: string; id: string } |
   if (item.owner === "papers-mcp") {
     const key = /^paper:(?:users|groups)\/\d+\/([A-Z0-9]{8})$/.exec(item.ref)?.[1];
     return key ? { service: "papers-mcp", id: key } : undefined;
+  }
+  if (item.owner === "readings-mcp") {
+    const uuid = /^reading:(\S+)$/.exec(item.ref)?.[1] ?? /\breading:([0-9a-f-]+)/i.exec(item.detail)?.[1];
+    return uuid ? { service: "readings-mcp", id: uuid } : undefined;
   }
   return undefined;
 }

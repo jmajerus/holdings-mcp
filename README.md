@@ -1,13 +1,16 @@
 # holdings-mcp
 
 What do I have, and in what form? One lookup over every work, whatever the medium: an item filed in Zotero,
-a Calibre book with or without text, a paper book with quotes in quote-mcp. Each work is keyed the way every
+a Calibre book with or without text, an article or web page in readings-mcp, a paper book with quotes in quote-mcp. Each work is keyed the way every
 other authoring service keys it (the Zotero item, its citekey) and says what can be done with it next: read
 its text, find its quotes and notes, cite it.
 
 It keeps a mirror of the Zotero libraries listed in `HOLDINGS_ZOTERO_LIBRARIES` (a library taken off the list is
-dropped from the mirror at the next refresh) and polls three feeds: corpus-mcp's books, quote-mcp's quote
-counts, and papers-mcp's indexed papers (Zotero items whose PDFs it can search, listed as their text holding). It writes to none of them, and its MCP tools are read-only. [PLAN.md](PLAN.md) is the plan of record.
+dropped from the mirror at the next refresh) and polls four feeds: corpus-mcp's books, quote-mcp's quote
+counts, papers-mcp's indexed papers (Zotero items whose PDFs it can search, listed as their text holding), and
+readings-mcp's indexed readings (`HOLDINGS_READINGS_URL`). A reading of a Zotero item is a text holding of it; a
+scanned excerpt of a shelf book is a text holding of the book, marked `coverage: "excerpt"` with its
+`excerpt_range`; a reading not yet filed is a work of its own, `reading:<uuid>`, which keeps resolving once it is. It writes to none of them, and its MCP tools are read-only. [PLAN.md](PLAN.md) is the plan of record.
 
 corpus-mcp and quote-mcp read Zotero through it, so only holdings-mcp syncs with zotero.org (see
 [Zotero through holdings-mcp](#zotero-through-holdings-mcp)). Writes to Zotero go through zotero-mcp.
